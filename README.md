@@ -28,8 +28,8 @@ The remote add-on requires the `api.php` relay server, installed on a PHP web se
 
 | Location | Purpose |
 | --- | --- |
-| `src/STA2e/` | Core add-on source (1.8.3) |
-| `src/STA2e-Remote/` | Remote add-on source (0.7.0) |
+| `src/STA2e/` | Core add-on source (1.8.4) |
+| `src/STA2e-Remote/` | Remote add-on source (0.7.1) |
 | `src/STA2e-Relay/` | Relay server (`api.php`) and player page for the remote add-on (relay version 2) |
 | `src/STA2e-TokenTypes/` | Campaign property package source |
 | `dist/` | Installable MapTool packages |

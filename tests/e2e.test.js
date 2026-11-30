@@ -688,6 +688,19 @@ const VERSION = JSON.parse(fs.readFileSync(path.join(ROOT, "src/STA2e/library.js
     ok(!S.r.tokenId && /You don't own a character yet/.test(document.body.textContent), "player with no tokens: told to ask the GM, not shown someone else's");
     owners15.forEach(([id, o]) => { M.tokens[id].owner = o; });
     await fresh(true);
+
+    // ---- 16. 1.8.4: Protection from Species Sourcebook abilities and talents, on import ----
+    const builder = (talents, ability) => Importer.parseBuilderToken("Probe", {
+      BuilderExport: "sta.bcholmes.org/maptool-export/test", Kind: "Main", Species: "Brikar", Fitness: 10, Control: 8,
+      Talents: JSON.stringify(talents.map(n => ({ name: n, description: "", requirement: "", category: "Species" }))),
+      SpeciesAbility: JSON.stringify({ name: ability, description: "" }), Values: "[]", Focuses: "[]" });
+    const brikar = builder(["Ablative Hide"], "Rock Hard");
+    ok(brikar.props.Protection === 3, "Brikar with Ablative Hide imports with Protection 3 (" + brikar.props.Protection + ")");
+    const android = builder([], "Synthetic Life-Form");
+    ok(android.props.Protection === 0 && android.warnings.some(w => /Synthetic Life-Form gives \+1 Protection against Stun/.test(w)),
+      "an Android imports with Protection 0 and a warning about its Stun-only Protection");
+    const holo = builder(["Mobile Emitter"], "Photonic");
+    ok(holo.props.Protection === 1, "a Hologram with a Mobile Emitter imports with Protection 1 (" + holo.props.Protection + ")");
     return out;
   }, VERSION);
   results.forEach(l => console.log(l));

@@ -87,6 +87,40 @@ test("a free bonus die makes the next bought die cost 2", (R) => {
   assert.strictEqual(R.purchaseCost(2, 0), 3);
 });
 
+// ---- Protection from talents and species abilities (Core Rulebook; Species Sourcebook) ----
+const prot = (R, list) => R.protectionFromTalents(list);
+test("core talents still add up: Durability 2 + Brak'lul 1", (R) => {
+  assert.strictEqual(prot(R, ["Durability", "Brak'lul"]).protection, 3);
+});
+test("a species ability's flat Protection counts", (R) => {
+  assert.strictEqual(prot(R, ["Rock Hard (Species Ability)"]).protection, 2);
+  assert.strictEqual(prot(R, ["Silicon-Based Burrower (Species Ability)"]).protection, 3);
+  assert.strictEqual(prot(R, ["Scaly Hide/Carapace (Species Ability)"]).protection, 1);
+});
+test("talents that raise the species ability set it, they don't add to it", (R) => {
+  assert.strictEqual(prot(R, ["Rock Hard (Species Ability)", "Ablative Hide"]).protection, 3);   // Brikar: 2 -> 3
+  assert.strictEqual(prot(R, ["Atavistic Defenses (Species Ability)", "Defensive Posture"]).protection, 2);   // Chelon: 1 -> 2
+});
+test("+1 talents stack with the species ability", (R) => {
+  assert.strictEqual(prot(R, ["Synthetic Life-Form (Species Ability)", "Duranium Polyalloy Construction"]).protection, 1);
+  assert.strictEqual(prot(R, ["Perfect Soldier (Species Ability)", "Exo-Plating"]).protection, 2);
+});
+test("Mobile Emitter takes 1 off a hologram's 2, never below 0", (R) => {
+  assert.strictEqual(prot(R, ["Photonic (Species Ability)", "Mobile Emitter"]).protection, 1);
+  assert.strictEqual(prot(R, ["Mobile Emitter"]).protection, 0);
+});
+test("stun-only and situational Protection is a warning, not a number", (R) => {
+  const r = prot(R, ["Synthetic Life-Form (Species Ability)", "Hardened For Battle"]);
+  assert.strictEqual(r.protection, 0);
+  assert.strictEqual(r.notes.length, 2);
+  const d = prot(R, ["Durable Physiology (Species Ability)"]);
+  assert.strictEqual(d.protection, 1);
+  assert.ok(/3 against Stun/.test(d.notes[0]));
+});
+test("ranked names still match: Exo-Plating [x2] counts once per name", (R) => {
+  assert.strictEqual(prot(R, ["Exo-Plating [x2]"]).protection, 1);
+});
+
 let failed = 0, passed = 0;
 for (const page of PAGES) {
   let R;
