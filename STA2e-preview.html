@@ -230,6 +230,57 @@ hr.sep { border: none; border-top: 1px solid var(--line); margin: 10px 0; }
   function dieCost(n) { return n; }
   // Total cost for buying `count` extra dice, given `free` bonus dice already in the pool.
   // Bonus dice from talents still count toward the 3 purchasable dice (p.255 "Talents").
+  // Protection from talents, species abilities (imported as "<name> (Species Ability)") and Borg implants.
+  // Core Rulebook, plus Species Sourcebook pp.10-132. Each row: [pattern, how, amount, note]:
+  //   add: +amount to every attack. ability: the species ability's own Protection (amount), also added.
+  //   raise: the species ability's Protection becomes amount. note: only a warning, nothing added.
+  // A note on an add/ability row is a conditional extra that isn't added.
+  var PROTECTION_TALENTS = [
+    [/^durability\b/i, "add", 2],
+    [/^brak.?lul\b/i, "add", 1],
+    [/^sturdy\b/i, "note", 0, "Sturdy gives +1 Protection against Stun attacks only; that isn't added automatically."],
+    [/^duranium polyalloy construction\b/i, "add", 1],
+    [/^feral aggression\b/i, "add", 1],
+    [/^exo.?plating\b/i, "add", 1],
+    [/^rock hard\b/i, "ability", 2],
+    [/^photonic\b/i, "ability", 2],
+    [/^silicon.?based burrower\b/i, "ability", 3],
+    [/^morphogenic matrix\b/i, "ability", 2],
+    [/^incorporeal being\b/i, "ability", 3, "Incorporeal Being: some energy or radiation, chosen when the species was made, ignores this Protection."],
+    [/^(scaly hide|carapace)\b/i, "ability", 1],
+    [/^perfect soldier\b/i, "ability", 1, "Perfect Soldier: can't suffer Stun Injuries; apply that by hand."],
+    [/^atavistic defenses\b/i, "ability", 1],
+    [/^insectoid\b/i, "ability", 1],
+    [/^durable physiology\b/i, "ability", 1, "Durable Physiology: Protection is 3 against Stun attacks; only the 1 is added automatically."],
+    [/^resistant anatomy\b/i, "ability", 1, "Resistant Anatomy: Protection is 2 against Stun attacks; only the 1 is added automatically."],
+    [/^ablative hide\b/i, "raise", 3],
+    [/^defensive posture\b/i, "raise", 2],
+    [/^mobile emitter\b/i, "add", -1],
+    [/^synthetic life.?form\b/i, "note", 0, "Synthetic Life-Form gives +1 Protection against Stun attacks only; that isn't added automatically."],
+    [/^technological life\b/i, "note", 0, "Technological Life gives +1 Protection against Stun attacks only; that isn't added automatically."],
+    [/^straightforward\b/i, "note", 0, "Straightforward gives +1 Protection against Stun attacks only; that isn't added automatically."],
+    [/^brute force\b/i, "note", 0, "Brute Force gives +1 Protection against Stun attacks only; that isn't added automatically."],
+    [/^hardy\b/i, "note", 0, "Hardy gives +1 Protection against Stun attacks only; that isn't added automatically."],
+    [/^cortical node\b/i, "note", 0, "Cortical Node gives +1 Protection against Stun attacks only; that isn't added automatically."],
+    [/^regenerative healing\b/i, "note", 0, "Regenerative Healing gives +1 Protection against Stun Injuries only; that isn't added automatically."],
+    [/^hardened for battle\b/i, "note", 0, "Hardened For Battle gives +1 Protection against energy weapons (phasers, disruptors) only; that isn't added automatically."],
+    [/^gelatinous form\b/i, "note", 0, "Gelatinous Form: 1 Protection in a solid state or a refrigeration suit; set Protection by hand when that applies."]
+  ];
+  function protectionFromTalents(talents) {
+    var add = 0, ability = 0, raise = 0, notes = [];
+    (talents || []).forEach(function (t) {
+      var name = String(t || "").replace(/^\s+/, "");
+      PROTECTION_TALENTS.forEach(function (row) {
+        if (!row[0].test(name)) return;
+        if (row[1] === "add") add += row[2];
+        else if (row[1] === "ability") ability = Math.max(ability, row[2]);
+        else if (row[1] === "raise") raise = Math.max(raise, row[2]);
+        if (row[3] && notes.indexOf(row[3]) < 0) notes.push(row[3]);
+      });
+    });
+    return { protection: Math.max(0, add + Math.max(ability, raise)), notes: notes };
+  }
+
   function purchaseCost(count, free) {
     var total = 0, f = Math.max(0, Number(free) || 0);
     for (var i = 1; i <= count; i++) total += dieCost(f + i);
@@ -600,6 +651,7 @@ hr.sep { border: none; border-top: 1px solid var(--line); margin: 10px 0; }
     REST: REST, ENERGY_DELIVERY: ENERGY_DELIVERY, ENERGY_TYPES: ENERGY_TYPES, TORPEDOES: TORPEDOES,
     int: int, clamp: clamp,
     dieCost: dieCost, purchaseCost: purchaseCost, maxPurchasable: maxPurchasable,
+    protectionFromTalents: protectionFromTalents, PROTECTION_TALENTS: PROTECTION_TALENTS,
     complicationFloor: complicationFloor, evalDie: evalDie, critMaxFor: critMaxFor, evaluateTask: evaluateTask,
     opposedDifficulty: opposedDifficulty, opposedReactiveMomentum: opposedReactiveMomentum, bankMomentum: bankMomentum,
     stressMax: stressMax, sufferStress: sufferStress, recoverStress: recoverStress,
@@ -920,7 +972,7 @@ hr.sep { border: none; border-top: 1px solid var(--line); margin: 10px 0; }
   A.NS = "net.wizardsgate.sta2e";
   A.CHAR_TYPE = "STA2e Character";
   A.SHIP_TYPE = "STA2e Ship";
-  A.VERSION = "1.8.3";
+  A.VERSION = "1.8.4";
 
   A.CHAR_PROPS = R.ATTRIBUTES.concat(R.DEPARTMENTS, ["Kind", "Species", "Rank", "Role", "Focuses", "Values", "Talents",
     "Stress", "StressBonus", "Determination", "Injuries", "Defeated", "FatiguedAttribute", "Protection", "Weapons", "Traits", "Notes",
@@ -3214,14 +3266,9 @@ hr.sep { border: none; border-top: 1px solid var(--line); margin: 10px 0; }
     props.Stress = Math.max(0, stressMaxExport - stressLeft);
     props._stressMax = stressMaxExport;
 
-    var prot = 0;
-    props.Talents.forEach(function (tl) {
-      if (/^durability\b/i.test(tl)) prot += 2;
-      if (/^brak.?lul\b/i.test(tl)) prot += 1;
-    });
-    props.Protection = prot;
-    if (props.Talents.some(function (tl) { return /^sturdy\b/i.test(tl); }))
-      warnings.push("Sturdy gives +1 Protection against Stun attacks only; that isn't added automatically.");
+    var pr = R.protectionFromTalents(props.Talents);
+    props.Protection = pr.protection;
+    pr.notes.forEach(function (n) { warnings.push(n); });
 
     var equipment = names(json, "item");
     var info = [

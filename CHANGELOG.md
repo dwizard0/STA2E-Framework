@@ -1,5 +1,22 @@
 # Changelog
 
+## Core 1.8.4 / Remote 0.7.1
+
+Protection from the Species Sourcebook.
+
+- **Importing a character now works out Protection from Species Sourcebook abilities, talents and Borg implants**, not only Durability and Brak'lul. Examples:
+  - Rock Hard 2, raised to 3 by Ablative Hide (Brikar).
+  - Photonic 2, minus 1 with a Mobile Emitter (Hologram).
+  - Silicon-Based Burrower 3, Incorporeal Being 3, Morphogenic Matrix 2.
+  - 1 for Scaly Hide/Carapace, Insectoid, Atavistic Defenses (2 with Defensive Posture), Perfect Soldier, Durable Physiology and Resistant Anatomy.
+  - +1 for Duranium Polyalloy Construction, Feral Aggression and Exo-Plating.
+- **Protection that only applies sometimes gets a warning on import instead**, as Sturdy already did:
+  - Stun-only Protection: Synthetic Life-Form, Technological Life, Straightforward, Brute Force, Hardy, Cortical Node and Regenerative Healing; the higher Stun values of Durable Physiology and Resistant Anatomy.
+  - Hardened For Battle (energy weapons only) and Gelatinous Form (solid state or a refrigeration suit).
+- Characters already in the campaign keep the Protection they have. Import them again, or set Protection on the Character tab.
+- The remote add-on carries the same rules code, so it moves to 0.7.1; nothing in it changed otherwise.
+- Checked against the STA2e Rules / System Reference v1.5 (Species Sourcebook v1.0). Tests: each species entry, plus importing a Brikar, an Android and a Hologram.
+
 ## Core 1.8.3 / Remote 0.7.0 / Relay 2
 
 Permission fixes from the second review, confirmed in MapTool.
