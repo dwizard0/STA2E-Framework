@@ -31,3 +31,4 @@ runs them in MapTool, and posts back the results and a snapshot of each player's
 
 - 1: the original relay.
 - 2: adds `gm.rotateKey` and `gm.newLink` (STA2e Remote 0.7.0).
+- 3: accepts the `award` and `hit` player commands (STA2e Remote 0.8.0): using an award, and answering a hit.

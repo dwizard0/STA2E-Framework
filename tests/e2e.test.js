@@ -876,6 +876,60 @@ const VERSION = JSON.parse(fs.readFileSync(path.join(ROOT, "src/STA2e/library.js
     ok(Number(M.tokens.pc2.props.Stress) === 1 && sv.stressBy.pc1 === 3 && sv.stressBy.pc2 === 1, "another character can still recover from the same task");
     await A.remoteRunners.rollAction("c1", { rollId: sr.rollId, action: "finish" });
     M.tokens.pc1.props.Stress = 0; M.tokens.pc2.props.Stress = 0;
+
+    // 1.9: awards and hits for remote players
+    const held = (k, n) => ({ key: k, name: Rules.awardByKey(k).name, detail: "", count: n || 1 });
+    M.tokens.pc1.props.Awards = JSON.stringify([held("StarCross"), held("SurgeonsDecoration"), held("LegionOfHonor"), held("MedalOfHonor"),
+      held("KaragiteOrderOfHeroism"), held("DecorationOfGallantry"), held("GrankiteOrderOfTactics")]);
+    M.tokens.pc1.props.AwardUses = "{}"; M.lib.Mission = 5; M.lib.Momentum = 2; M.lib.Hits = {};
+    await A.loadAll();
+    const ru = () => JSON.parse(M.tokens.pc1.props.AwardUses || "{}");
+    const snapC = () => A.remoteSnapshot("c1").characters[0];
+    ok(snapC().awards.length === 7 && snapC().awards.every(a => a.left === 1) && snapC().reputation === 3, "snapshot lists the awards, each with a use left, and Reputation");
+    const foc = A.tok("pc1").p.Focuses[0], eng1 = A.tok("pc1").p.Engineering;
+    window.MockDice = [2 * eng1, 20];
+    const scv = await A.remoteRunners.roll("c1", { tokenId: "pc1", attr: "Control", dept: "Engineering", focus: foc, difficulty: 1, awards: ["StarCross"] });
+    ok(scv.critMax === 2 * eng1 && scv.successes === 2 && scv.awardsUsed[0] === "Star Cross", "Star Cross: critical range doubled (1-" + scv.critMax + ")");
+    ok(ru().mission === 5 && ru().used.StarCross === 1, "Star Cross marked used for mission 5");
+    ok(scv.awards.some(o => o.key === "LegionOfHonor" && o.how === "ignore") && scv.awards.some(o => o.key === "MedalOfHonor"), "the result offers the Legion of Honor and Medal of Honor");
+    const ig = await A.remoteRunners.rollAction("c1", { rollId: scv.rollId, action: "award", key: "LegionOfHonor", how: "ignore" });
+    ok(ig.comps[0] === "ignored" && ig.complications === 0 && !ig.awards.some(o => o.key === "LegionOfHonor"), "Legion of Honor ignores the complication, once");
+    const md = await A.remoteRunners.rollAction("c1", { rollId: scv.rollId, action: "award", key: "MedalOfHonor", how: "momentum" });
+    ok(md.bonusLeft === 2 && !md.awards.some(o => o.key === "MedalOfHonor"), "Medal of Honor: +2 bonus Momentum");
+    await A.remoteRunners.rollAction("c1", { rollId: scv.rollId, action: "finish" });
+    ok(/1 complication ignored \(Legion of Honor\)/.test((M.log[M.log.length - 1] || {}).html.replace(/<[^>]+>/g, "")), "the outcome card says so");
+    err = ""; try { await A.remoteRunners.roll("c1", { tokenId: "pc1", attr: "Control", dept: "Engineering", focus: foc, difficulty: 1, awards: ["StarCross"] }); } catch (e) { err = e.message; }
+    ok(/can't be used on this roll/.test(err), "Star Cross a second time this mission is refused");
+    window.MockDice = [1, 2];
+    const sg = await A.remoteRunners.roll("c1", { tokenId: "pc1", attr: "Control", dept: "Medicine", difficulty: 3, awards: ["SurgeonsDecoration"] });
+    ok(sg.difficulty === 1, "Surgeons' Decoration: Difficulty 3 becomes 1");
+    await A.remoteRunners.rollAction("c1", { rollId: sg.rollId, action: "finish" });
+    const gr = await A.remoteRunners.award("c1", { tokenId: "pc1", key: "GrankiteOrderOfTactics" });
+    ok(gr.left === 0 && /Potency/.test((M.log[M.log.length - 1] || {}).html), "Use: the Grankite Order is ticked off and its benefit posted");
+    // A hit waiting for Ann's character
+    const addHit = (id, sev) => {
+      const inj = JSON.parse(M.tokens.pc1.props.Injuries || "[]"); inj.push({ id: "inj-" + id, name: "Disruptor", severity: sev, kind: "stun", treated: false, prevDefeated: 0, pending: 1 });
+      M.tokens.pc1.props.Injuries = JSON.stringify(inj);
+      const hs = Object.assign({}, M.lib.Hits || {}); hs[id] = { tokenId: "pc1", map: "Bridge", injuryId: "inj-" + id, target: "Lt. Jordan Vale", by: "Jem'Hadar" }; M.lib.Hits = hs;
+    };
+    addHit("rh1", 3); await A.loadAll();
+    const hv = snapC().hits[0];
+    ok(hv && hv.severity === 3 && hv.avoid.stress === 3 && hv.karagite && hv.gallantry.stress === 2, "snapshot: the hit, with Avoid (3 Stress), Karagite, and Gallantry (2 Stress)");
+    await A.remoteRunners.hit("c1", { tokenId: "pc1", injuryId: "inj-rh1", choice: "karagite" });
+    ok(!JSON.parse(M.tokens.pc1.props.Injuries).length && Number(M.tokens.pc1.props.Stress) === 0 && !Object.keys(M.lib.Hits).length && ru().used.KaragiteOrderOfHeroism === 1,
+      "hit: Karagite Order avoids it for free, and the waiting hit is cleared");
+    addHit("rh2", 3); await A.loadAll();
+    await A.remoteRunners.hit("c1", { tokenId: "pc1", injuryId: "inj-rh2", choice: "gallantry" });
+    ok(Number(M.tokens.pc1.props.Stress) === 2 && ru().used.DecorationOfGallantry === 1, "hit: Decoration of Gallantry halves Severity 3 to 2 Stress");
+    addHit("rh3", 2); await A.loadAll();
+    ok(!snapC().hits[0].karagite && !snapC().hits[0].gallantry, "the awards aren't offered again this mission");
+    await A.remoteRunners.hit("c1", { tokenId: "pc1", injuryId: "inj-rh3", choice: "accept" });
+    ok(Number(M.tokens.pc1.props.Defeated) === 1 && JSON.parse(M.tokens.pc1.props.Injuries)[0].pending === 0, "hit: Accept leaves the Injury and Defeats the character");
+    err = ""; try { await A.remoteRunners.hit("c1", { tokenId: "pc1", injuryId: "inj-rh3", choice: "avoid" }); } catch (e) { err = e.message; }
+    ok(/already been answered/.test(err), "a hit can't be answered twice");
+    M.tokens.pc1.props.Injuries = "[]"; M.tokens.pc1.props.Defeated = 0; M.tokens.pc1.props.Stress = 0;
+    M.tokens.pc1.props.Awards = "[]"; M.tokens.pc1.props.AwardUses = "{}"; M.lib.Hits = {};
+    await A.loadAll();
     return out;
   });
   r2.forEach(l => console.log(l));
@@ -906,7 +960,7 @@ const VERSION = JSON.parse(fs.readFileSync(path.join(ROOT, "src/STA2e/library.js
         btn(/^Set up$/).click();
         ok(await until(() => X.cfg.gmKey && X.cfg.linkOn && X.status === "ok"), "set up a campaign on the relay (" + X.status + " " + X.statusText + ")");
         const ping = await post({ action: "ping" });
-        ok(ping.version === 2, "relay reports version 2");
+        ok(ping.version === 3, "relay reports version 3");
 
         const k1 = X.cfg.gmKey;
         btn(/^New GM key$/).click(); A.render();
@@ -938,16 +992,66 @@ const VERSION = JSON.parse(fs.readFileSync(path.join(ROOT, "src/STA2e/library.js
         ok(await until(() => X.cfg.gmKey === k3 && X.status === "ok", 10000) && X.cfg.linkOn,
           "a key changed in another window is picked up; the link stays on (" + X.status + " " + X.statusText + ")");
         ok(RemoteMock.lib.Config.gmKey === k3, "...and this window doesn't save its old key over it");
-        const chk = document.querySelector("input[type=checkbox]"); if (chk && chk.checked) chk.click();
-        await until(() => !X.cfg.linkOn);
         return out;
       }, "http://127.0.0.1:" + port + "/api.php");
+      r3.forEach(l => console.log(l));
+
+      // The player page itself, joined from the connection's link, with this Remote window running its commands.
+      const rp = [];
+      const okp = (c, n) => { rp.push((c ? "PASS " : "FAIL ") + "player page: " + n); };
+      const p3 = await browser.newPage();
+      p3.on("pageerror", e => errors.push("player page: " + e.message));
+      const join = await p2.evaluate(() => {
+        const X = App.X, M = MockBackend, cid = Object.keys(X.assign)[0];
+        X.assign[cid].tokens = [{ id: "pc1", map: "Bridge" }];
+        const held = (k) => ({ key: k, name: Rules.awardByKey(k).name, detail: "", count: 1 });
+        M.tokens.pc1.props.Awards = JSON.stringify([held("StarCross"), held("LegionOfHonor"), held("KaragiteOrderOfHeroism"), held("GrankiteOrderOfTactics")]);
+        M.tokens.pc1.props.AwardUses = "{}"; M.lib.Mission = 7; M.lib.Momentum = 2;
+        M.tokens.pc1.props.Injuries = JSON.stringify([{ id: "inj-pp", name: "Disruptor", severity: 3, kind: "stun", treated: false, prevDefeated: 0, pending: 1 }]);
+        M.lib.Hits = { pp: { tokenId: "pc1", map: "Bridge", injuryId: "inj-pp", target: "Lt. Jordan Vale", by: "Jem'Hadar" } };
+        X.lastSnapAt = 0;
+        return X.assign[cid].join;
+      });
+      const gm = (fn, arg) => p2.evaluate(fn, arg);
+      const waitFor = async (fn, ms = 20000) => { const t0 = Date.now(); while (Date.now() - t0 < ms) { if (await fn()) return true; await new Promise(r => setTimeout(r, 250)); } return false; };
+      const text = () => p3.evaluate(() => document.body.textContent);
+      await p3.goto(join);
+      okp(await waitFor(async () => /Lt\. Jordan Vale is hit/.test(await text())), "the hit card appears, with the awards on the sheet");
+      okp(/Avoid free: Karagite Order of Heroism/.test(await text()) && /Grankite Order of Tactics/.test(await text()), "...offering the Karagite Order, and listing the awards");
+      await p3.click("text=Avoid free: Karagite Order of Heroism");
+      okp(await waitFor(() => gm(() => !Object.keys(MockBackend.lib.Hits).length && JSON.parse(MockBackend.tokens.pc1.props.Injuries).length === 0)), "Karagite: the hit is answered from the phone, no Stress taken");
+      okp(await gm(() => Number(MockBackend.tokens.pc1.props.Stress) === 0), "...Stress still 0");
+      // A roll with Star Cross, then the Legion of Honor ignores its complication.
+      const sc = await gm(() => { const t = App.tok("pc1"); window.MockDice = [2 * t.p.Engineering, 20]; App.X.lastSnapAt = 0; return { focus: t.p.Focuses[0] }; });
+      await waitFor(async () => !/is hit/.test(await text()));
+      await p3.click(".grid.attrs .tile:has-text('Control')");
+      await p3.click(".grid.depts .tile:has-text('Engineering')");
+      await p3.selectOption("label.field:has-text('Focus') select", sc.focus);
+      await p3.check("label.check:has-text('Star Cross') input");
+      await p3.click("button.btn.primary.big");
+      okp(await waitFor(async () => /Award: Star Cross/.test(await text())), "Star Cross roll: the result says the award was used");
+      okp(await waitFor(async () => /Legion of Honor: ignore a complication/.test(await text())), "the result offers the Legion of Honor");
+      await p3.click("text=Legion of Honor: ignore a complication");
+      okp(await waitFor(async () => /Ignored \(Legion of Honor\)/.test(await text())), "Legion of Honor: the complication shows as ignored");
+      await p3.click("button.btn.go.big");
+      okp(await waitFor(() => gm(() => !App.X.open[Object.keys(App.X.assign)[0]])), "Done closes the roll");
+      // Use from the sheet
+      await gm(() => { App.X.lastSnapAt = 0; });
+      await waitFor(async () => /Ready/.test(await text()));
+      await p3.click(".row.award:has-text('Grankite Order of Tactics') button.btn");
+      okp(await waitFor(() => gm(() => (JSON.parse(MockBackend.tokens.pc1.props.AwardUses).used || {}).GrankiteOrderOfTactics === 1)), "Use on the sheet ticks off the Grankite Order");
+      const uses = await gm(() => JSON.parse(MockBackend.tokens.pc1.props.AwardUses));
+      okp(uses.mission === 7 && uses.used.StarCross === 1 && uses.used.LegionOfHonor === 1 && uses.used.KaragiteOrderOfHeroism === 1, "all four uses recorded for mission 7");
+      await p3.close();
+      await gm(() => { const M = MockBackend; M.tokens.pc1.props.Awards = "[]"; M.tokens.pc1.props.AwardUses = "{}"; M.tokens.pc1.props.Injuries = "[]"; M.lib.Hits = {};
+        const chk = document.querySelector("input[type=checkbox]"); if (chk && chk.checked) chk.click(); });
+      rp.forEach(l => console.log(l));
+      r3 = r3.concat(rp);
     } finally {
       relayPhase = false;
       php.kill();
       fs.rmSync(dir, { recursive: true, force: true });
     }
-    r3.forEach(l => console.log(l));
   }
   console.log(errors.length ? "ERRORS:\n" + errors.join("\n") : "no page errors");
   await browser.close();
