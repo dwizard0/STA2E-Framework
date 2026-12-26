@@ -217,6 +217,38 @@
               <gmOnly>false</gmOnly>
             </net.rptools.maptool.model.TokenProperty>
             <net.rptools.maptool.model.TokenProperty>
+              <name>Reputation</name>
+              <highPriority>false</highPriority>
+              <ownerOnly>false</ownerOnly>
+              <gmOnly>false</gmOnly>
+              <defaultValue>3</defaultValue>
+              <displayName>Reputation</displayName>
+            </net.rptools.maptool.model.TokenProperty>
+            <net.rptools.maptool.model.TokenProperty>
+              <name>Reprimands</name>
+              <highPriority>false</highPriority>
+              <ownerOnly>false</ownerOnly>
+              <gmOnly>false</gmOnly>
+              <defaultValue>0</defaultValue>
+              <displayName>Reprimands</displayName>
+            </net.rptools.maptool.model.TokenProperty>
+            <net.rptools.maptool.model.TokenProperty>
+              <name>Awards</name>
+              <highPriority>false</highPriority>
+              <ownerOnly>false</ownerOnly>
+              <gmOnly>false</gmOnly>
+              <defaultValue>[]</defaultValue>
+              <displayName>Awards</displayName>
+            </net.rptools.maptool.model.TokenProperty>
+            <net.rptools.maptool.model.TokenProperty>
+              <name>AwardUses</name>
+              <highPriority>false</highPriority>
+              <ownerOnly>false</ownerOnly>
+              <gmOnly>false</gmOnly>
+              <defaultValue>{}</defaultValue>
+              <displayName>Award uses this mission</displayName>
+            </net.rptools.maptool.model.TokenProperty>
+            <net.rptools.maptool.model.TokenProperty>
               <name>Status</name>
               <highPriority>true</highPriority>
               <ownerOnly>false</ownerOnly>
