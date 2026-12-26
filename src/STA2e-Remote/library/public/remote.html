@@ -295,6 +295,67 @@ input.join { font-family: monospace; font-size: 11px; color: var(--cyan); }
     return { protection: Math.max(0, add + Math.max(ability, raise)), notes: notes };
   }
 
+  // Starfleet awards bought with Acclaim (Core Rulebook pp.173-175). The same keys, names, costs and
+  // paraphrased text as the STA character builder, which exports them on its MapTool tokens as Awards.
+  var AWARDS = [
+    {"key": "PikeMedalOfValor", "name": "Christopher Pike Medal of Valor", "cost": 4, "page": 173, "condition": "Led their crew through several difficult missions, facing personal danger in at least two.", "benefit": "Once per mission, treat the d20 for a Direct task as a 1.", "repeatable": false, "needsDetail": false},
+    {"key": "CochraneMedalOfExcellence", "name": "Cochrane Medal of Excellence", "cost": 3, "page": 173, "condition": "Made a significant contribution to a field of science or engineering.", "benefit": "Pick a related focus. Once per mission, spending Determination on a task with it gives two Determination benefits.", "repeatable": false, "needsDetail": true},
+    {"key": "GrankiteOrderOfTactics", "name": "Grankite Order of Tactics", "cost": 3, "page": 173, "condition": "Showed exceptional tactical thinking that decided the mission or saved the ship and crew.", "benefit": "Once per mission, a trait created to represent a tactic or strategy gains a level of Potency.", "repeatable": false, "needsDetail": false},
+    {"key": "KaragiteOrderOfHeroism", "name": "Karagite Order of Heroism", "cost": 3, "page": 173, "condition": "Faced extreme danger and overwhelming odds, survived, and defended a Federation world or outpost.", "benefit": "Once per mission, Avoid an Injury for free, or spend 2 Momentum and take a complication to ignore one breach to the ship.", "repeatable": false, "needsDetail": false},
+    {"key": "LegionOfHonor", "name": "Legion of Honor", "cost": 4, "page": 174, "condition": "None.", "benefit": "Once per mission, gain 2 bonus Momentum on a successful task, or ignore one complication.", "repeatable": false, "needsDetail": false},
+    {"key": "PalmLeafPeaceMission", "name": "Palm Leaf of (X) Peace Mission", "cost": 3, "page": 174, "condition": "The mission secured peace between warring powers or saw a peace treaty signed. Everyone involved is eligible.", "benefit": "Once per mission, a Persuade task to prevent violence can succeed automatically by spending Momentum equal to its Difficulty.", "repeatable": false, "needsDetail": true},
+    {"key": "CitationForConspicuousGallantry", "name": "Starfleet Citation for Conspicuous Gallantry", "cost": 2, "page": 174, "condition": "Succeeded at a particularly heroic, risky or daring action.", "benefit": "Once per mission, after paying for an Immediate Momentum spend with Threat, roll a d20; at or under Daring removes 1 Threat.", "repeatable": false, "needsDetail": false},
+    {"key": "DecorationOfGallantry", "name": "Starfleet Decoration of Gallantry", "cost": 2, "page": 174, "condition": "Triumphed over an extremely difficult or dangerous situation.", "benefit": "Once per mission, halve the Severity of an Injury before avoiding it.", "repeatable": false, "needsDetail": false},
+    {"key": "StarCross", "name": "Star Cross", "cost": 3, "page": 174, "condition": "None.", "benefit": "Once per mission, double the focus range for one task: dice at or under twice the department score count as two successes.", "repeatable": false, "needsDetail": false},
+    {"key": "MedalOfHonor", "name": "Starfleet Medal of Honor", "cost": 5, "page": 174, "condition": "None. Can be earned more than once.", "benefit": "Once per mission per medal held (at most once per task), gain 2 bonus Momentum on a successful task.", "repeatable": true, "needsDetail": false},
+    {"key": "SurgeonsDecoration", "name": "Starfleet Surgeons’ Decoration", "cost": 3, "page": 175, "condition": "A medical officer who went above and beyond to save patients or resolve a medical crisis.", "benefit": "Once per mission, reduce the Difficulty of one Medicine task by 2 (minimum 1).", "repeatable": false, "needsDetail": false}
+  ];
+  function awardByKey(key) { return AWARDS.filter(function (a) { return a.key === key; })[0] || null; }
+  // "Palm Leaf of Axanar Peace Mission", "Cochrane Medal of Excellence (Warp Theory)".
+  function awardName(name, detail) {
+    var n = String(name || ""), d = String(detail || "").trim();
+    if (!d) return n.replace(/\s*\(X\)\s*/, " ").replace(/\s+/g, " ").trim();
+    return n.indexOf("(X)") >= 0 ? n.replace("(X)", d) : n + " (" + d + ")";
+  }
+  // A token's Awards, cleaned up: [{key, name, detail, count, cost, page, condition, benefit}].
+  // A known key fills in missing text from the catalog; a custom award has key "".
+  function normalizeAwards(list) {
+    var out = [];
+    (Array.isArray(list) ? list : []).forEach(function (a) {
+      if (!a || typeof a !== "object") return;
+      var key = String(a.key || ""), base = awardByKey(key) || {}, detail = String(a.detail || "").trim();
+      var name = String(a.name || "").replace(/\s*\(x\d+\)\s*$/i, "").trim() || awardName(base.name, detail);
+      if (!name) return;
+      out.push({ key: base.key ? key : "", name: name, detail: detail, count: Math.max(1, Math.floor(Number(a.count)) || 1),
+        cost: Number(a.cost) || base.cost || 0, page: Number(a.page) || base.page || 0,
+        condition: String(a.condition || base.condition || ""), benefit: String(a.benefit || base.benefit || "") });
+    });
+    return out;
+  }
+  // Uses this mission: AwardUses is {mission: N, used: {key: n}}; a different mission number means none used.
+  function awardUsed(uses, mission, key) {
+    if (!uses || typeof uses !== "object" || Number(uses.mission) !== Number(mission)) return 0;
+    return Math.max(0, Number((uses.used || {})[key]) || 0);
+  }
+  // How many more times an award can be used this mission: once per award, or once per medal held
+  // for the Medal of Honor (p.174). Custom awards are tracked by name.
+  function awardLeft(awards, uses, mission, key) {
+    var held = 0, rep = false;
+    normalizeAwards(awards).forEach(function (a) {
+      if ((a.key || a.name) !== key) return;
+      var base = awardByKey(a.key);
+      rep = rep || !!(base && base.repeatable);
+      held += rep ? a.count : 1;
+    });
+    if (!held) return 0;
+    return Math.max(0, (rep ? held : 1) - awardUsed(uses, mission, key));
+  }
+  function useAwardUses(uses, mission, key) {
+    var cur = uses && Number(uses.mission) === Number(mission) ? Object.assign({}, uses.used || {}) : {};
+    cur[key] = (Number(cur[key]) || 0) + 1;
+    return { mission: Number(mission) || 0, used: cur };
+  }
+
   function purchaseCost(count, free) {
     var total = 0, f = Math.max(0, Number(free) || 0);
     for (var i = 1; i <= count; i++) total += dieCost(f + i);
@@ -666,6 +727,8 @@ input.join { font-family: monospace; font-size: 11px; color: var(--cyan); }
     int: int, clamp: clamp,
     dieCost: dieCost, purchaseCost: purchaseCost, maxPurchasable: maxPurchasable,
     protectionFromTalents: protectionFromTalents, PROTECTION_TALENTS: PROTECTION_TALENTS,
+    AWARDS: AWARDS, awardByKey: awardByKey, awardName: awardName, normalizeAwards: normalizeAwards, awardUsed: awardUsed,
+    awardLeft: awardLeft, useAwardUses: useAwardUses,
     complicationFloor: complicationFloor, evalDie: evalDie, critMaxFor: critMaxFor, evaluateTask: evaluateTask,
     opposedDifficulty: opposedDifficulty, opposedReactiveMomentum: opposedReactiveMomentum, bankMomentum: bankMomentum,
     stressMax: stressMax, sufferStress: sufferStress, recoverStress: recoverStress,
@@ -1395,7 +1458,7 @@ input.join { font-family: monospace; font-size: 11px; color: var(--cyan); }
   "use strict";
   if (typeof root.MapTool !== "undefined") return;
   var log = [];
-  var lib = { Momentum: 2, Threat: 6 };
+  var lib = { Momentum: 2, Threat: 6, Mission: 1 };
   function j(v) { return JSON.stringify(v); }
   var tokens = {
     pc1: { name: "Lt. Jordan Vale", type: "STA2e Character", map: "Bridge", owner: 1, props: {

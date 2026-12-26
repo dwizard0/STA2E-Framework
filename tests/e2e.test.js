@@ -701,6 +701,120 @@ const VERSION = JSON.parse(fs.readFileSync(path.join(ROOT, "src/STA2e/library.js
       "an Android imports with Protection 0 and a warning about its Stun-only Protection");
     const holo = builder(["Mobile Emitter"], "Photonic");
     ok(holo.props.Protection === 1, "a Hologram with a Mobile Emitter imports with Protection 1 (" + holo.props.Protection + ")");
+
+    // ---- 17. 1.9.0: Reputation, Reprimands and Starfleet awards ----
+    const exported = Importer.parseBuilderToken("Probe", { BuilderExport: "sta.bcholmes.org/maptool-export/1", Kind: "Main", Species: "Human",
+      Reputation: "4", Reprimands: "1", Talents: "[]", Values: "[]", Focuses: "[]", SpeciesAbility: "{}",
+      Awards: JSON.stringify([
+        { key: "PalmLeafPeaceMission", name: "Palm Leaf of Axanar Peace Mission", detail: "Axanar", count: 1, cost: 3, page: 174, condition: "c", benefit: "b" },
+        { key: "MedalOfHonor", name: "Starfleet Medal of Honor (x2)", detail: "", count: 2, cost: 5, page: 174, condition: "", benefit: "" }]) });
+    ok(exported.props.Reputation === 4 && exported.props.Reprimands === 1, "builder token: Reputation 4 and 1 Reprimand come across");
+    ok(exported.props.Awards.length === 2 && exported.props.Awards[1].name === "Starfleet Medal of Honor" && exported.props.Awards[1].count === 2 &&
+      /per medal held/.test(exported.props.Awards[1].benefit), "builder token: awards come across, the Medal of Honor x2 with its text filled in");
+    const older = Importer.parseBuilderToken("Old", { BuilderExport: "sta.bcholmes.org/maptool-export/1", Kind: "Main", Talents: "[]", Values: "[]", Focuses: "[]", SpeciesAbility: "{}" });
+    ok(older.props.Awards === undefined && older.props.Reprimands === undefined, "an older export without awards leaves a token's awards as they are");
+
+    const held = (k, n, d) => ({ key: k, name: Rules.awardName(Rules.awardByKey(k).name, d || ""), detail: d || "", count: n || 1 });
+    const pc1Props = Object.assign({}, M.tokens.pc1.props);
+    M.tokens.pc1.props.Awards = JSON.stringify([held("StarCross"), held("LegionOfHonor"), held("MedalOfHonor", 2), held("SurgeonsDecoration"),
+      held("PikeMedalOfValor"), held("KaragiteOrderOfHeroism"), held("DecorationOfGallantry")]);
+    M.tokens.pc1.props.AwardUses = "{}"; M.tokens.pc1.props.Reputation = 4; M.tokens.pc1.props.Reprimands = 0;
+    await fresh(true);
+    const used = () => (JSON.parse(M.tokens.pc1.props.AwardUses || "{}").used || {});
+
+    // Character tab
+    S.tab = "character"; S.charId = "pc1"; A.render();
+    ok(/Reputation and awards/.test(document.body.textContent) && /Star Cross/.test(document.body.textContent) && /Starfleet Medal of Honor \(x2\)/.test(document.body.textContent),
+      "Character tab lists Reputation and the awards, the Medal of Honor as x2");
+    const awSel = () => [...document.querySelectorAll("select")].find(x => [...x.options].some(o => o.value === "CochraneMedalOfExcellence"));
+    const addBtn = () => [...document.querySelectorAll("button.primary")].reverse().find(b => b.textContent === "Add");
+    awSel().value = "CochraneMedalOfExcellence"; awSel().dispatchEvent(new Event("change", { bubbles: true }));
+    addBtn().click(); await wait(100);
+    ok(toastsNow().some(t => /Name the focus/.test(t)), "adding the Cochrane Medal asks for its focus");
+    const det = [...document.querySelectorAll("input")].find(i => /^Focus, e\.g\./.test(i.placeholder || ""));
+    det.value = "Warp Theory"; det.dispatchEvent(new Event("input", { bubbles: true })); addBtn().click();
+    ok(await until(() => /Cochrane Medal of Excellence \(Warp Theory\)/.test(M.tokens.pc1.props.Awards || "")), "Add award: Cochrane Medal of Excellence (Warp Theory) is saved");
+    awSel().value = "MedalOfHonor"; awSel().dispatchEvent(new Event("change", { bubbles: true })); addBtn().click();
+    ok(await until(() => JSON.parse(M.tokens.pc1.props.Awards).find(a => a.key === "MedalOfHonor").count === 3), "adding another Medal of Honor makes it x3");
+    awSel().value = "StarCross"; awSel().dispatchEvent(new Event("change", { bubbles: true })); addBtn().click(); await wait(100);
+    ok(toastsNow().some(t => /already has the Star Cross/.test(t)), "a second Star Cross is refused");
+    await A.reload();
+
+    // Star Cross: focus range doubled
+    const focus = A.tok("pc1").p.Focuses[0], eng = A.tok("pc1").p.Engineering;
+    S.tab = "roll"; A.newRoll("pc1"); Object.assign(S.r, { attr: "Control", dept: "Engineering", focus: focus, baseDiff: 1 }); A.render();
+    ok([...document.querySelectorAll("label")].some(l => /^Star Cross once per mission/.test(l.textContent)), "Roll tab offers Star Cross when a focus is picked");
+    S.r.award.StarCross = true; window.MockDice = [2 * eng, 20]; await A.doRoll();
+    ok(S.r.result.critMax === 2 * eng && S.r.result.ev.successes === 2, "Star Cross: a " + 2 * eng + " is a critical (crit 1-" + S.r.result.critMax + ")");
+    ok(await until(() => used().StarCross === 1), "Star Cross is marked used for this mission");
+    ok(/Award: Star Cross/.test(lastChat().replace(/<[^>]+>/g, "")), "the roll card says which award was used");
+    await A.finishRoll(); await A.reload();
+    A.newRoll("pc1"); Object.assign(S.r, { attr: "Control", dept: "Engineering", focus: focus }); A.render();
+    ok(!/Star Cross/.test([...document.querySelectorAll("label")].map(l => l.textContent).join("|")), "once used, Star Cross isn't offered again this mission");
+
+    // Surgeons' Decoration
+    A.newRoll("pc1"); Object.assign(S.r, { attr: "Control", dept: "Medicine", baseDiff: 3 }); S.r.award.SurgeonsDecoration = true;
+    window.MockDice = [1, 2]; await A.doRoll();
+    ok(S.r.result.difficulty === 1 && S.r.result.diffParts.some(x => /Surgeons/.test(x)), "Surgeons' Decoration: Difficulty 3 becomes 1");
+    await until(() => used().SurgeonsDecoration === 1); await A.finishRoll(); await A.reload();
+
+    // Pike Medal of Valor on a Direct
+    A.newRoll("pc1"); A.startAction(A.actionById("cmd_direct")); S.r.targets = ["pc2"]; A.render();
+    ok(/Pike Medal of Valor/.test(document.body.textContent), "Direct offers the Pike Medal of Valor");
+    S.r.award.PikeMedalOfValor = true; window.MockDice = [20, 20]; await A.doRoll();
+    ok(S.r.result.dice.length === 1 && S.r.result.dice[0] === 1, "Pike Medal: the Direct die counts as a 1 (" + S.r.result.dice.join(",") + ")");
+    await until(() => used().PikeMedalOfValor === 1); S.r.result = null; await A.reload();
+
+    // Legion of Honor: ignore a complication
+    A.newRoll("pc1"); Object.assign(S.r, { attr: "Control", dept: "Engineering", baseDiff: 1 }); window.MockDice = [1, 20]; await A.doRoll(); A.render();
+    btn(/^Legion of Honor: ignore a complication$/).click();
+    ok(await until(() => S.r.result.comps[0] === "ignored") && used().LegionOfHonor === 1, "Legion of Honor ignores the complication and is marked used");
+    ok(!btn(/^Legion of Honor/), "...and isn't offered again");
+    await A.finishRoll();
+    ok(/1 complication ignored \(Legion of Honor\)/.test(lastChat().replace(/<[^>]+>/g, "")), "the outcome card says so");
+    await A.reload();
+
+    // Medal of Honor: once per task, once per medal per mission (three held after the Add above)
+    for (const n of [1, 2, 3]) {
+      A.newRoll("pc1"); Object.assign(S.r, { attr: "Control", dept: "Engineering", baseDiff: 1 }); window.MockDice = [1, 2]; await A.doRoll(); A.render();
+      const b0 = S.r.result.bonusLeft;
+      btn(/^Medal of Honor: \+2 bonus Momentum$/).click();
+      await until(() => S.r.result.bonusLeft === b0 + 2);
+      ok(S.r.result.bonusLeft === b0 + 2 && !btn(/^Medal of Honor/), "Medal of Honor " + n + ": +2 bonus Momentum, once for this task");
+      await A.finishRoll(); await A.reload();
+    }
+    A.newRoll("pc1"); Object.assign(S.r, { attr: "Control", dept: "Engineering", baseDiff: 1 }); window.MockDice = [1, 2]; await A.doRoll(); A.render();
+    ok(!btn(/^Medal of Honor/), "after three tasks the three medals are used up");
+    await A.finishRoll(); await A.reload();
+
+    // Hit prompt: Karagite Order, then Decoration of Gallantry
+    hitFromElsewhere("pc1", "aw1"); await A.reload(); S.tab = "roll"; A.render();
+    btn(/^Avoid free: Karagite Order of Heroism$/).click();
+    ok(await until(() => !injOf("pc1").length) && Number(M.tokens.pc1.props.Stress) === 0 && used().KaragiteOrderOfHeroism === 1,
+      "Karagite Order: avoided for free (Stress " + M.tokens.pc1.props.Stress + ") and marked used");
+    hitFromElsewhere("pc1", "aw2"); await A.reload(); A.render();
+    ok(!btn(/Karagite/), "the Karagite Order isn't offered a second time");
+    btn(/Decoration of Gallantry halves Severity/).click();
+    ok(await until(() => !injOf("pc1").length) && Number(M.tokens.pc1.props.Stress) === 1 && used().DecorationOfGallantry === 1,
+      "Decoration of Gallantry: Severity 2 halved to 1, 1 Stress taken");
+
+    // Mission start makes them available again
+    const m0 = S.lib.Mission;
+    S.gmPcs = undefined;   // as in a window that never opened the GM tab
+    await A.startMission(); await A.reload();
+    ok(Number.isFinite(S.lib.Threat) && S.lib.Threat === Rules.THREAT_PER_PC * A.chars().filter(c => c.p.Kind === "Main").length,
+      "Mission start without the GM tab open counts the main characters for Threat (" + S.lib.Threat + ")");
+    ok(S.lib.Mission === m0 + 1 && A.awardLeft(A.tok("pc1"), "StarCross") === 1 && A.awardLeft(A.tok("pc1"), "MedalOfHonor") === 3,
+      "Mission start: every award can be used again (mission " + S.lib.Mission + ")");
+
+    // A player can't use or change another player's awards
+    M.tokens.pc2.props.Awards = JSON.stringify([held("StarCross")]);
+    const pc2Owner = M.tokens.pc2.owner; M.tokens.pc2.owner = 0;
+    await fresh(false); S.lib.Settings = {}; S.tab = "character"; S.charId = "pc2"; A.render();
+    ok(/Star Cross/.test(document.body.textContent) && !btn(/^Use$/), "player: another character's awards are shown, without Use or remove");
+    M.tokens.pc2.owner = pc2Owner; M.tokens.pc2.props.Awards = "[]";
+    M.tokens.pc1.props = pc1Props;
+    await fresh(true);
     return out;
   }, VERSION);
   results.forEach(l => console.log(l));

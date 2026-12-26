@@ -1,5 +1,36 @@
 # Changelog
 
+## Core 1.9.0 / Remote 0.7.2
+
+Reputation and Starfleet awards, to go with the STA builder's Reputation rolls.
+
+### From the builder
+- Tokens from the builder's MapTool export now bring **Reputation**, **Reprimands** and **Awards** onto the character, as fields rather than a line in Notes. Status traits from Reputation rolls come in with the other traits. Older exports, without these, leave a token's awards as they are.
+- The JSON import reads Reputation as well.
+
+### Character tab
+- A **Reputation and awards** card: Reputation (0–5) and Reprimands, and the character's awards. Click an award for its condition, benefit and page.
+- **Add an award** from the eleven in the Core Rulebook (pp.173–175), with the focus or peace mission for the two that name one, or type a custom one. Adding another Medal of Honor counts it (x2, x3); the others can be held once.
+- Each award shows whether it's been used this mission. **Use** ticks it off and posts its benefit to chat.
+
+### Once per mission
+- Every award can be used once per mission; the Medal of Honor once per medal held. **Start Mission** on the GM tab makes them all available again.
+- Start Mission no longer depends on the GM tab having been opened to know the number of player characters.
+
+### Offered where they apply
+- **Roll tab:** Star Cross (when a focus is picked: the critical range doubles), the Christopher Pike Medal of Valor (on a Direct: its die counts as a 1) and the Starfleet Surgeons' Decoration (on a Medicine task: Difficulty −2, minimum 1). The roll card names the award used.
+- **Result:** the Legion of Honor (+2 bonus Momentum on a success, or ignore a complication) and the Medal of Honor (+2 bonus Momentum on a success, once per task).
+- **Hit prompt:** the Karagite Order of Heroism (avoid the Injury for free) and the Starfleet Decoration of Gallantry (halve the Severity, rounding up, then avoid it).
+- The rest (Cochrane Medal, Grankite Order, Palm Leaf, Citation for Conspicuous Gallantry, and the Karagite Order's ship option) use the **Use** button.
+
+### Token types
+- The STA2e Character type gains Reputation, Reprimands, Awards and Award uses. Import `STA2e-TokenTypes.mtprops` again to see them in Edit Token; the add-on works without it.
+
+### Development
+- The award list (keys, names, costs, pages and paraphrased text) matches the STA builder's, so tokens round-trip between them.
+- Remote 0.7.2 carries the same rules code; nothing else changed in it. Remote players can't use awards yet.
+- Checked in real MapTool (a GM and a player client against a scratch headless server with a copy of a real campaign): awards stored on a token whose type doesn't define them yet, Star Cross, Legion of Honor, Medal of Honor, the Karagite Order on the hit card, and Start Mission.
+
 ## Core 1.8.4 / Remote 0.7.1
 
 Protection from the Species Sourcebook.

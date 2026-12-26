@@ -121,6 +121,41 @@ test("ranked names still match: Exo-Plating [x2] counts once per name", (R) => {
   assert.strictEqual(prot(R, ["Exo-Plating [x2]"]).protection, 1);
 });
 
+// ---- Starfleet awards (Core Rulebook pp.173-175), as the STA builder exports them ----
+test("eleven awards, the same keys and costs as the builder", (R) => {
+  assert.strictEqual(R.AWARDS.length, 11);
+  assert.strictEqual(R.awardByKey("MedalOfHonor").cost, 5);
+  assert.strictEqual(R.awardByKey("MedalOfHonor").repeatable, true);
+  assert.strictEqual(R.awardByKey("PalmLeafPeaceMission").needsDetail, true);
+});
+test("award names take their detail", (R) => {
+  assert.strictEqual(R.awardName("Palm Leaf of (X) Peace Mission", "Axanar"), "Palm Leaf of Axanar Peace Mission");
+  assert.strictEqual(R.awardName("Cochrane Medal of Excellence", "Warp Theory"), "Cochrane Medal of Excellence (Warp Theory)");
+});
+test("builder awards are cleaned up: (x2) comes off the name, text fills in from the key", (R) => {
+  const a = R.normalizeAwards([{ key: "MedalOfHonor", name: "Starfleet Medal of Honor (x2)", detail: "", count: 2 }, { name: "" }, "junk"]);
+  assert.strictEqual(a.length, 1);
+  assert.strictEqual(a[0].name, "Starfleet Medal of Honor");
+  assert.strictEqual(a[0].count, 2);
+  assert.ok(/per medal held/i.test(a[0].benefit));
+});
+test("a custom award keeps its own name and no key", (R) => {
+  const a = R.normalizeAwards([{ key: "NotAnAward", name: "Klingon Order of the Bat'leth", count: 1 }]);
+  assert.strictEqual(a[0].key, "");
+  assert.strictEqual(a[0].name, "Klingon Order of the Bat'leth");
+});
+test("uses per mission: once per award, once per medal for the Medal of Honor, reset by a new mission", (R) => {
+  const aw = [{ key: "MedalOfHonor", name: "Starfleet Medal of Honor", count: 2 }, { key: "StarCross", name: "Star Cross", count: 1 }];
+  let u = {};
+  assert.strictEqual(R.awardLeft(aw, u, 3, "MedalOfHonor"), 2);
+  u = R.useAwardUses(u, 3, "MedalOfHonor");
+  assert.strictEqual(R.awardLeft(aw, u, 3, "MedalOfHonor"), 1);
+  u = R.useAwardUses(u, 3, "StarCross");
+  assert.strictEqual(R.awardLeft(aw, u, 3, "StarCross"), 0);
+  assert.strictEqual(R.awardLeft(aw, u, 4, "StarCross"), 1);   // next mission
+  assert.strictEqual(R.awardLeft(aw, u, 3, "LegionOfHonor"), 0);   // not held
+});
+
 let failed = 0, passed = 0;
 for (const page of PAGES) {
   let R;
