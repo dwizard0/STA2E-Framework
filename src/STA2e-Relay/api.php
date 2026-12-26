@@ -14,7 +14,7 @@ require __DIR__ . '/config.php';
 const MAX_BODY = 262144;
 const MAX_COMMANDS_KEPT = 150;
 const MAX_PENDING_PER_CONNECTION = 5;
-const COMMAND_TYPES = ['roll', 'rollAction', 'action', 'stress', 'determination', 'chat'];
+const COMMAND_TYPES = ['roll', 'rollAction', 'action', 'stress', 'determination', 'chat', 'award', 'hit'];
 const MAX_DEVICES_PER_CONNECTION = 10;
 const PIN_MAX_FAILS = 5;            // wrong PINs in a row before the connection's PIN is locked...
 const PIN_LOCK_SECONDS = 600;       // ...for this long
@@ -186,8 +186,8 @@ $action = str_field($req, 'action', 40);
 
 switch ($action) {
     case 'ping':
-        // version 2 adds gm.rotateKey and gm.newLink.
-        out(['ok' => true, 'service' => 'sta2e-remote', 'version' => 2, 'needsCreateKey' => STA_CREATE_KEY !== '']);
+        // version 2 adds gm.rotateKey and gm.newLink; version 3 the award and hit commands.
+        out(['ok' => true, 'service' => 'sta2e-remote', 'version' => 3, 'needsCreateKey' => STA_CREATE_KEY !== '']);
 
     case 'create': {
         if (STA_CREATE_KEY !== '' && !hash_equals(STA_CREATE_KEY, str_field($req, 'createKey', 200))) fail('badCreateKey', 403);

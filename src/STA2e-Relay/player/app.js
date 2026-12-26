@@ -17,7 +17,7 @@
     charId: "", error: "", loaded: false,
     roll: { attr: "", dept: "", focus: "", difficulty: 1, buy: 0, pay: "momentum", perfect: false, useMods: true, label: "",
       compRange: 1, bonusDice: 0, bonusMomentum: 0, ship: false, shipSystem: "", shipDept: "" },
-    lastRoll: null, chatText: "", showRef: false, spendReason: "", pick: {}, stressTarget: "",
+    lastRoll: null, chatText: "", showRef: false, spendReason: "", pick: {}, stressTarget: "", awardOpen: "", rollAwards: {},
     view: "sheet", actGroup: "Command", catalog: null, rerouteTo: "",
     lobby: { campaigns: null, open: "", pin: "", name: "", error: "", busy: false, req: null, reqStatus: "" }
   };
@@ -56,7 +56,7 @@
   var ERR = {
     badToken: "This link isn't valid any more. Ask your GM for a new one.",
     busy: "Slow down: several commands are still waiting for the GM's MapTool.",
-    badCommand: "That isn't something this page can do."
+    badCommand: "The server doesn't accept that yet. Ask the GM to update the relay (api.php)."
   };
 
   /* ---------------- data ---------------- */
@@ -114,6 +114,8 @@
       else if (r.type === "determination") toast("Determination spent (" + r.result.determination + " left)", true);
       else if (r.type === "chat") toast("Sent", true);
       else if (r.type === "action") toast(r.result.action + ": done", true);
+      else if (r.type === "award") toast(r.result.award + " used", true);
+      else if (r.type === "hit") toast(r.result.choice === "accept" ? "Injury accepted" : "Injury avoided", true);
     });
   }
   function send(cmd) {
@@ -290,6 +292,26 @@
         } }, "Spend 1")));
       if (c.determination > 0) card.appendChild(reason);
     }
+    if (c.kind === "Main" || (c.awards && c.awards.length)) {
+      card.appendChild(h("div", { class: "row" }, h("span", { class: "lbl" }, "Reputation"), h("b", null, String(c.reputation === undefined ? "" : c.reputation)),
+        h("span", { class: "grow" }), h("span", { class: "lbl" }, "Reprimands"), h("b", null, String(c.reprimands || 0))));
+    }
+    if (c.awards && c.awards.length) {
+      card.appendChild(h("div", { class: "lbl" }, "Awards \u00b7 once per mission"));
+      c.awards.forEach(function (a) {
+        var key = a.key || a.name, open = S.awardOpen === c.id + ":" + key;
+        card.appendChild(h("div", { class: "row award" },
+          h("button", { class: "fold small", onclick: function () { S.awardOpen = open ? "" : c.id + ":" + key; render(); } }, (open ? "\u25be " : "\u25b8 ") + a.name + (a.count > 1 ? " (x" + a.count + ")" : "")),
+          h("span", { class: "grow" }),
+          h("span", { class: "chip" + (a.left ? " ok" : "") }, a.left ? (a.left > 1 ? a.left + " left" : "Ready") : "Used"),
+          h("button", { class: "btn small", disabled: !a.left || pendingCount("award") || !S.gmOnline ? true : null,
+            onclick: function () { send({ type: "award", tokenId: c.id, key: key }); } }, "Use")));
+        if (open) card.appendChild(h("div", { class: "desc" },
+          a.condition ? h("div", null, h("b", null, "Condition: "), a.condition) : null,
+          a.benefit ? h("div", null, h("b", null, "Benefit: "), a.benefit) : null,
+          a.page ? h("div", { class: "sub" }, "Core Rulebook p." + a.page) : null));
+      });
+    }
     if (c.injuries && c.injuries.length) {
       card.appendChild(h("div", { class: "lbl" }, "Injuries" + (c.protection ? " · Protection " + c.protection : "")));
       card.appendChild(h("ul", { class: "inj" }, c.injuries.map(function (i) {
@@ -409,6 +431,11 @@
     if (c.kind === "Main" && c.determination > 0) card.appendChild(h("label", { class: "check" },
       h("input", { type: "checkbox", checked: r.perfect, onchange: function (e) { r.perfect = e.target.checked; render(); } }),
       "Spend Determination: one die counts as a 1 (Perfect Opportunity)"));
+    rollAwardChoices(c, r).forEach(function (x) {
+      card.appendChild(h("label", { class: "check" },
+        h("input", { type: "checkbox", checked: !!S.rollAwards[x.key], onchange: function (e) { S.rollAwards[x.key] = e.target.checked; render(); } }),
+        x.label + " (once per mission): " + x.note));
+    });
     card.appendChild(stepRow("Complication range", r.compRange, 1, 5, function (v) { r.compRange = v; }, (21 - r.compRange) + "\u201320"));
     card.appendChild(stepRow("Bonus Momentum", r.bonusMomentum, 0, 9, function (v) { r.bonusMomentum = v; }, "on success: talents, weapons"));
     if (snap.ship) card.appendChild(shipBlock(c, r, snap.ship));
@@ -427,11 +454,45 @@
       send({ type: "roll", tokenId: c.id, attr: r.attr, dept: r.dept, focus: r.focus, difficulty: r.difficulty, buy: r.buy,
         pay: r.pay, perfect: r.perfect, useMods: r.useMods, label: r.label,
         compRange: r.compRange, bonusDice: r.bonusDice, bonusMomentum: r.bonusMomentum, extendedId: r.extendedId || "",
+        awards: rollAwardChoices(c, r).filter(function (x) { return S.rollAwards[x.key]; }).map(function (x) { return x.key; }),
         ship: r.ship && snap.ship ? { id: snap.ship.id, system: r.shipSystem, dept: r.shipDept || r.dept } : null });
-      r.perfect = false; r.buy = 0; r.label = ""; r.bonusDice = 0; r.bonusMomentum = 0; r.compRange = 1; r.extendedId = "";
+      r.perfect = false; r.buy = 0; r.label = ""; r.bonusDice = 0; r.bonusMomentum = 0; r.compRange = 1; r.extendedId = ""; S.rollAwards = {};
     } }, busy ? "Rolling… waiting for the GM's MapTool" : !S.gmOnline ? "The GM's MapTool isn't connected" :
       ready ? "Roll " + (2 + r.bonusDice + r.buy) + "d20" + (r.ship && snap.ship ? " + ship" : "") + " · TN " + tn + (r.focus ? " · crit 1–" + c.depts[r.dept] : "") : "Pick an attribute and a department"));
     return card;
+  }
+
+  // Awards that apply before rolling (Core Rulebook pp.174-175), if held with a use left.
+  function rollAwardChoices(c, r) {
+    var held = function (k) { return (c.awards || []).some(function (a) { return a.key === k && a.left > 0; }); };
+    var out = [];
+    if (r.focus && held("StarCross")) out.push({ key: "StarCross", label: "Star Cross", note: "double the focus range (criticals up to " + 2 * (c.depts[r.dept] || 1) + ")" });
+    if (r.dept === "Medicine" && held("SurgeonsDecoration")) out.push({ key: "SurgeonsDecoration", label: "Surgeons\u2019 Decoration", note: "Difficulty \u22122 (minimum 1)" });
+    return out;
+  }
+
+  // A hit waiting for this character's choice (p.292): avoid it, or accept it and be Defeated.
+  function hitCards(list) {
+    var out = [];
+    list.forEach(function (c) {
+      (c.hits || []).forEach(function (hit) {
+        var busy = pendingCount("hit") > 0 || !S.gmOnline;
+        var go = function (choice) { send({ type: "hit", tokenId: c.id, injuryId: hit.injuryId, choice: choice }); };
+        var row = h("div", { class: "btnrow" });
+        if (hit.avoid) row.appendChild(h("button", { class: "btn primary small", disabled: busy ? true : null, onclick: function () { go("avoid"); } },
+          "Avoid: take " + hit.avoid.stress + " Stress" + (hit.avoid.complication ? " (fills the track)" : "")));
+        if (hit.karagite) row.appendChild(h("button", { class: "btn small", disabled: busy ? true : null, onclick: function () { go("karagite"); } }, "Avoid free: Karagite Order of Heroism"));
+        if (hit.gallantry) row.appendChild(h("button", { class: "btn small", disabled: busy ? true : null, onclick: function () { go("gallantry"); } },
+          "Avoid: take " + hit.gallantry.stress + " Stress (Decoration of Gallantry halves Severity)"));
+        row.appendChild(h("button", { class: "btn small warn", disabled: busy ? true : null, onclick: function () { go("accept"); } }, "Accept the Injury"));
+        out.push(h("section", { class: "card hit" },
+          h("h3", null, c.name + " is hit"),
+          h("div", { class: "sub" }, (hit.by ? "by " + hit.by + " \u00b7 " : "") + hit.name + " \u00b7 " + (hit.kind === "deadly" ? "Deadly" : "Stun") + " Injury, severity " + hit.severity),
+          h("div", null, "Avoid the Injury, or accept it and be Defeated." + (!hit.avoid && hit.reason ? " " + hit.reason : "")),
+          row));
+      });
+    });
+    return out;
   }
 
   // The roll on screen: the open one the GM's MapTool is holding for us, or the last finished one.
@@ -484,6 +545,13 @@
     card.appendChild(h("div", { class: "stats" }, stat("Successes", x.successes), stat("Difficulty", x.difficulty),
       stat("Momentum", x.momentum, "mom"), stat("Complications", x.comps.length, x.comps.length ? "bad" : "")));
     if (x.shutdown) card.appendChild(h("div", { class: "note" }, "Fatigued: " + x.attr + " is shut down, so this task automatically fails."));
+    if (x.awardsUsed && x.awardsUsed.length) card.appendChild(h("div", { class: "sub" }, "Award: " + x.awardsUsed.join(", ")));
+    if (live && x.awards && x.awards.length) {
+      card.appendChild(h("div", { class: "lbl" }, "Awards \u00b7 once per mission"));
+      card.appendChild(h("div", { class: "btnrow" }, x.awards.map(function (o) {
+        return h("button", { class: "btn small", disabled: busy ? true : null, onclick: function () { rollAct(x, "award", { key: o.key, how: o.how }); } }, o.label);
+      })));
+    }
     if (x.extended) card.appendChild(extendedBox(x, live, busy));
 
     if (live && x.canReroll && picks.length) {
@@ -501,6 +569,7 @@
         card.appendChild(h("div", { class: "row" }, h("span", null, "Complication " + (i + 1) + (x.sac && i === x.comps.length - 1 ? " (cost of success)" : "")),
           h("span", { class: "grow" }),
           st === "bought" ? h("span", { class: "chip ok" }, "Avoided (+2 Threat)") :
+          st === "ignored" ? h("span", { class: "chip ok" }, "Ignored (Legion of Honor)") :
             live ? h("button", { class: "btn small", disabled: busy ? true : null, onclick: function () { rollAct(x, "avoid", { index: i }); } }, "Add 2 Threat to avoid") :
               h("span", { class: "sub" }, "for the GM")));
       });
@@ -741,6 +810,7 @@
     else if (!list.length) main.appendChild(h("div", { class: "banner info" }, "The GM hasn't assigned you a character yet."));
     else {
       var c = char();
+      hitCards(list).forEach(function (el) { main.appendChild(el); });
       add(main, charTabs(list));
       main.appendChild(viewTabs());
       if (S.view === "actions") {

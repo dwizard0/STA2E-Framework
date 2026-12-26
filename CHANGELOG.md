@@ -1,6 +1,6 @@
 # Changelog
 
-## Core 1.9.0 / Remote 0.7.2
+## Core 1.9.0 / Remote 0.8.0 / Relay 3
 
 Reputation and Starfleet awards, to go with the STA builder's Reputation rolls.
 
@@ -23,12 +23,18 @@ Reputation and Starfleet awards, to go with the STA builder's Reputation rolls.
 - **Hit prompt:** the Karagite Order of Heroism (avoid the Injury for free) and the Starfleet Decoration of Gallantry (halve the Severity, rounding up, then avoid it).
 - The rest (Cochrane Medal, Grankite Order, Palm Leaf, Citation for Conspicuous Gallantry, and the Karagite Order's ship option) use the **Use** button.
 
+### Remote players (Remote 0.8.0, Relay 3)
+- The player page shows Reputation, Reprimands and the character's awards, with what each does and whether it's been used this mission. **Use** ticks one off and posts its benefit to chat.
+- **Star Cross** and the **Surgeons' Decoration** can be ticked before a roll; the **Legion of Honor** and **Medal of Honor** are offered on the result.
+- **Remote players can answer a hit themselves.** A "*Name* is hit" card offers Avoid (with Stress), the **Karagite Order** and **Decoration of Gallantry** if held, or Accept. Before, the GM had to answer for them in MapTool.
+- The Pike Medal of Valor stays in MapTool, as remote players don't roll Directs yet.
+- The relay accepts the new `award` and `hit` commands (version 3). Older add-ons and player pages keep working with it; a new player page on an older relay says the relay needs updating.
+
 ### Token types
 - The STA2e Character type gains Reputation, Reprimands, Awards and Award uses. Import `STA2e-TokenTypes.mtprops` again to see them in Edit Token; the add-on works without it.
 
 ### Development
 - The award list (keys, names, costs, pages and paraphrased text) matches the STA builder's, so tokens round-trip between them.
-- Remote 0.7.2 carries the same rules code; nothing else changed in it. Remote players can't use awards yet.
 - Checked in real MapTool (a GM and a player client against a scratch headless server with a copy of a real campaign): awards stored on a token whose type doesn't define them yet, Star Cross, Legion of Honor, Medal of Honor, the Karagite Order on the hit card, and Start Mission.
 
 ## Core 1.8.4 / Remote 0.7.1
