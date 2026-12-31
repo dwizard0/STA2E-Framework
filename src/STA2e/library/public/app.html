@@ -1028,6 +1028,192 @@ hr.sep { border: none; border-top: 1px solid var(--line); margin: 10px 0; }
 })(this);
 
 ;
+/* ---- ops.js ---- */
+/*
+ * STA 2E operations shared by the STA 2E window and the remote add-on's runners: pure functions that work out what a
+ * roll, an award or a hit does to a character, and the words that go with it. No DOM, no MapTool. Both pages call
+ * these, so a rules fix made here reaches the window and remote players alike.
+ */
+(function (root) {
+  "use strict";
+  var R = root.Rules || (typeof require === "function" ? require("./rules.js") : null);
+
+  var STRESS_CAP = 3;   // Recover Stress: at most 3 per character from one task (p.278)
+
+  /* ---------------- dice and Difficulty ---------------- */
+
+  // Free bonus dice use up the cheapest purchase slots (p.255), unless the GM's house rule says they don't.
+  function freeSlots(bonusDice, settings) { return settings && settings.freeDiceCheap ? 0 : Math.max(0, R.int(bonusDice)); }
+  function buyCost(count, bonusDice, settings) { return R.purchaseCost(Math.max(0, R.int(count)), freeSlots(bonusDice, settings)); }
+
+  // A task's Difficulty: the base, the GM's modifiers, Fatigue (p.278), Cumbersome (p.227), then the Surgeons'
+  // Decoration (-2, minimum 1, p.175; only when the Difficulty is above 1).
+  // o = { base, baseLabel, persistent: {value, reason}, oneTime: {value, reason}, useMods, fatigued, cumbersome, surgeons }
+  function taskDifficulty(o) {
+    var base = Math.max(0, R.int(o.base)), total = base, parts = [o.baseLabel || ("Base " + base)], oneTimeUsed = false, surgeonsApplied = false;
+    function mod(m, tag) {
+      var v = R.int(m && m.value);
+      if (!v) return false;
+      total += v;
+      parts.push((v > 0 ? "+" : "") + v + (m.reason ? " " + m.reason : "") + (tag || ""));
+      return true;
+    }
+    if (o.useMods) { mod(o.persistent); oneTimeUsed = mod(o.oneTime, " (one-time)"); }
+    if (o.fatigued) { total += 1; parts.push("+1 Fatigued"); }
+    if (o.cumbersome) { total += 1; parts.push("+1 Cumbersome"); }
+    total = Math.max(0, total);
+    if (o.surgeons && total > 1) {
+      var sd = Math.max(1, total - 2);
+      parts.push("-" + (total - sd) + " Surgeons\u2019 Decoration");
+      total = sd; surgeonsApplied = true;
+    }
+    return { total: total, parts: parts, oneTimeUsed: oneTimeUsed, surgeonsApplied: surgeonsApplied };
+  }
+
+  /* ---------------- awards (Core Rulebook pp.173-175) ---------------- */
+
+  function awardName(p, key) {
+    var a = ((p && p.Awards) || []).filter(function (x) { return (x.key || x.name) === key; })[0];
+    return a ? a.name : (R.awardByKey(key) || {}).name || key;
+  }
+  function awardLeft(p, mission, key) { return p ? R.awardLeft(p.Awards, p.AwardUses, mission, key) : 0; }
+
+  // The character's AwardUses after using one, or null if none is left this mission.
+  function awardUseChange(p, mission, key) {
+    return awardLeft(p, mission, key) < 1 ? null : R.useAwardUses(p.AwardUses, mission, key);
+  }
+
+  // Awards a character can use before rolling, held with a use left. c = { mode, focus, dept, deptValue, direct }.
+  function preRollAwards(p, mission, c) {
+    var out = [];
+    if (!p || !Array.isArray(p.Awards) || !p.Awards.length) return out;
+    if (c.mode === "task" && c.focus) out.push({ key: "StarCross", label: "Star Cross", note: "double the focus range: dice up to " + 2 * Math.max(1, R.int(c.deptValue, 1)) + " are criticals" });
+    if (c.mode === "assist" && c.direct) out.push({ key: "PikeMedalOfValor", label: "Christopher Pike Medal of Valor", note: "your Direct die counts as a 1" });
+    if (c.mode === "task" && c.dept === "Medicine") out.push({ key: "SurgeonsDecoration", label: "Starfleet Surgeons\u2019 Decoration", note: "Difficulty -2 (minimum 1)" });
+    return out.filter(function (x) { return awardLeft(p, mission, x.key) > 0; });
+  }
+
+  // Awards offered on a task's result: the Legion of Honor (+2 bonus Momentum on a success, or ignore a complication)
+  // and the Medal of Honor (+2 bonus Momentum on a success, once per task). [{ key, how, label }]
+  function resultAwards(p, mission, res) {
+    var out = [];
+    if (!p || !Array.isArray(p.Awards) || !p.Awards.length || !res || (res.mode && res.mode !== "task")) return out;
+    var won = res.success && !res.sac;
+    if (awardLeft(p, mission, "LegionOfHonor") > 0) {
+      if (won) out.push({ key: "LegionOfHonor", how: "momentum", label: "Legion of Honor: +2 bonus Momentum" });
+      if ((res.comps || []).indexOf("open") >= 0) out.push({ key: "LegionOfHonor", how: "ignore", label: "Legion of Honor: ignore a complication" });
+    }
+    if (won && !(res.awardResult || {}).MedalOfHonor && awardLeft(p, mission, "MedalOfHonor") > 0)
+      out.push({ key: "MedalOfHonor", how: "momentum", label: "Medal of Honor: +2 bonus Momentum" });
+    return out;
+  }
+
+  // Apply one of those to the result. Returns what happened, for the chat card, or "" if it no longer applies.
+  function applyResultAward(res, key, how) {
+    if (how === "ignore") {
+      var i = (res.comps || []).indexOf("open");
+      if (i < 0) return "";
+      res.comps[i] = "ignored";
+    } else {
+      if (!res.success || res.sac) return "";
+      res.awardBonus = R.int(res.awardBonus) + 2;
+      res.bonusLeft = R.int(res.bonusLeft) + 2;
+    }
+    res.awardResult = res.awardResult || {};
+    res.awardResult[key] = true;
+    return how === "ignore" ? "ignores a complication" : "gains 2 bonus Momentum";
+  }
+
+  /* ---------------- results ---------------- */
+
+  // Re-rolls come first: not after a Momentum spend, a complication bought off or ignored, an award used on the
+  // result, or the result applied (a re-roll that removed a bought-off complication used to keep the Threat paid).
+  function canReroll(res) {
+    return !!res && !(res.spentLog || []).length && !res.applied && !(res.comps || []).some(function (c) { return c !== "open"; }) &&
+      !Object.keys(res.awardResult || {}).length;
+  }
+
+  // Stress a character can still recover from this task: what's left of the cap of 3, and no more than they have.
+  function stressRoom(given, id, stress) { return Math.max(0, Math.min(STRESS_CAP - R.int((given || {})[id]), R.int(stress))); }
+
+  // The rows of a roll's outcome card. o = { spentLog, rollLeft, banked, npc, bonusLeft, comps }; esc escapes text.
+  function outcomeRows(o, esc) {
+    var rows = [], left = R.int(o.rollLeft);
+    if ((o.spentLog || []).length) rows.push("Spent: " + esc(o.spentLog.join(", ")));
+    if (left > 0) {
+      if (o.npc) rows.push(left + " unspent Momentum added to Threat.");
+      else {
+        var added = R.int(o.banked), lost = left - added;
+        rows.push(added + " Momentum saved to the group pool" + (lost ? " (" + lost + " lost: pool is full at " + R.MOMENTUM_CAP + ")" : "") + ".");
+      }
+    }
+    if (R.int(o.bonusLeft) > 0) rows.push(o.bonusLeft + " bonus Momentum unspent (can't be saved).");
+    var comps = o.comps || [];
+    var bought = comps.filter(function (c) { return c === "bought"; }).length, ignored = comps.filter(function (c) { return c === "ignored"; }).length;
+    var stand = comps.length - bought - ignored;
+    function n(k, word) { return k + " " + word + (k > 1 ? "s" : ""); }
+    if (bought) rows.push(n(bought, "complication") + (o.npc ? " bought off with Threat." : " avoided (+" + bought * R.COMPLICATION_BUYOFF + " Threat)."));
+    if (ignored) rows.push(n(ignored, "complication") + " ignored (Legion of Honor).");
+    if (stand) rows.push(n(stand, "complication") + " for the GM to apply.");
+    return rows;
+  }
+
+  /* ---------------- hits (p.292) ---------------- */
+
+  // Answer a waiting hit. how: "accept"; "stress" (avoid it by taking Stress); "karagite" (avoid it for free, p.173);
+  // "gallantry" (halve the Severity, rounding up, then avoid it with Stress, p.174); or "threat" (an NPC avoids it;
+  // the caller spends the Threat). Returns { ch: token changes, msg, title, accepted }. Throws an Error that can be
+  // shown to the player when it can't be done.
+  var HIT_AWARD = { karagite: "KaragiteOrderOfHeroism", gallantry: "DecorationOfGallantry" };
+  function answerHit(name, p, injuryId, how, mission) {
+    var inj = (p.Injuries || []).filter(function (i) { return i.id === injuryId; })[0];
+    if (!inj) throw new Error("That hit has already been answered.");
+    var sev = Math.max(1, R.int(inj.severity, 1)), kind = inj.kind === "deadly" ? "Deadly" : "Stun";
+    if (how === "accept") {
+      return {
+        accepted: true, title: name + " takes the Injury",
+        ch: { Injuries: p.Injuries.map(function (i) { return i.id === injuryId ? Object.assign({}, i, { pending: 0 }) : i; }), Defeated: 1 },
+        msg: name + " accepts a " + kind + " Injury, severity " + inj.severity + ", and is Defeated."
+      };
+    }
+    var rest = p.Injuries.filter(function (i) { return i.id !== injuryId; }), ch = { Injuries: rest }, msg;
+    // Avoiding an Injury also prevents being Defeated by it. A hit still waiting for this choice never Defeated them,
+    // so Defeated stays as it is; an Injury already accepted goes back to how things were before it.
+    if (!inj.pending) {
+      if (!rest.length) ch.Defeated = 0;
+      else if (inj.prevDefeated !== undefined) ch.Defeated = inj.prevDefeated ? 1 : 0;
+    }
+    var award = HIT_AWARD[how] || "";
+    if (award) {
+      var uses = awardUseChange(p, mission, award);
+      if (!uses) throw new Error(awardName(p, award) + " has already been used this mission.");
+      ch.AwardUses = uses;
+    }
+    if (how === "karagite") msg = name + " avoids the injury for free (" + awardName(p, award) + ").";
+    else if (how === "threat") msg = name + " avoids the injury (GM spends " + sev + " Threat).";
+    else {
+      var s = how === "gallantry" ? Math.ceil(sev / 2) : sev, av = R.canAvoidInjury(p, s), mx = R.stressMax(p);
+      if (!av.ok || av.threat) throw new Error(av.reason || "This Injury can't be avoided with Stress.");
+      var st = R.sufferStress(p.Stress, s, mx);
+      ch.Stress = st.stress;
+      msg = name + " avoids the injury by taking " + st.taken + " Stress (" + st.stress + "/" + mx + ")" +
+        (st.complication ? " and suffers a complication (Stress track full)." : ".") +
+        (how === "gallantry" ? " " + awardName(p, award) + ": Severity " + inj.severity + " halved to " + s + "." : "");
+    }
+    return { accepted: false, title: name + ": Avoid Injury", ch: ch, msg: msg };
+  }
+
+  var api = {
+    STRESS_CAP: STRESS_CAP, freeSlots: freeSlots, buyCost: buyCost, taskDifficulty: taskDifficulty,
+    awardName: awardName, awardLeft: awardLeft, awardUseChange: awardUseChange, preRollAwards: preRollAwards,
+    resultAwards: resultAwards, applyResultAward: applyResultAward, canReroll: canReroll, stressRoom: stressRoom,
+    outcomeRows: outcomeRows, answerHit: answerHit
+  };
+  if (typeof module !== "undefined" && module.exports) module.exports = api;
+  else root.Ops = api;
+})(this);
+
+;
 /* ---- core.js ---- */
 /*
  * STA 2E app core: MapTool bridge, state, token model, DOM helpers, chat cards.
@@ -1185,9 +1371,9 @@ hr.sep { border: none; border-top: 1px solid var(--line); margin: 10px 0; }
   };
   A.useAward = function (t, key, also) {
     return Promise.all([A.refreshTokens([t]), A.refreshPools()]).then(function () {
-      if (A.awardLeft(t, key) < 1) { A.toast(A.awardNamed(t, key) + " has already been used this mission."); return false; }
-      var ch = Object.assign({ AwardUses: R.useAwardUses(t.p.AwardUses, S.lib.Mission, key) }, also || {});
-      return A.saveToken(t, ch).then(function () { return true; });
+      var uses = root.Ops.awardUseChange(t.p, S.lib.Mission, key);
+      if (!uses) { A.toast(A.awardNamed(t, key) + " has already been used this mission."); return false; }
+      return A.saveToken(t, Object.assign({ AwardUses: uses }, also || {})).then(function () { return true; });
     });
   };
   A.canView = function (t) {
@@ -1870,13 +2056,9 @@ hr.sep { border: none; border-top: 1px solid var(--line); margin: 10px 0; }
   // Awards used before rolling (p.173-175), when they apply to this roll and have a use left this mission.
   function isDirect(action) { return !!(action && /_direct$/.test(action.id)); }
   function rollAwards(t) {
-    var r = S.r, out = [];
-    if (!t || t.isShip || !t.p.Awards.length) return out;
-    var action = actionById(r.actionId);
-    if (r.mode === "task" && r.focus) out.push({ key: "StarCross", label: "Star Cross", note: "double the focus range: dice up to " + 2 * num(t.p[r.dept], 1) + " are criticals" });
-    if (r.mode === "assist" && isDirect(action)) out.push({ key: "PikeMedalOfValor", label: "Christopher Pike Medal of Valor", note: "your Direct die counts as a 1" });
-    if (r.mode === "task" && r.dept === "Medicine") out.push({ key: "SurgeonsDecoration", label: "Starfleet Surgeons’ Decoration", note: "Difficulty -2 (minimum 1)" });
-    return out.filter(function (x) { return A.awardLeft(t, x.key) > 0; });
+    var r = S.r;
+    if (!t || t.isShip) return [];
+    return root.Ops.preRollAwards(t.p, S.lib.Mission, { mode: r.mode, focus: r.focus, dept: r.dept, deptValue: num(t.p[r.dept], 1), direct: isDirect(actionById(r.actionId)) });
   }
   function awardOn(t, key) {
     return !!S.r.award[key] && rollAwards(t).some(function (x) { return x.key === key; });
@@ -1922,22 +2104,13 @@ hr.sep { border: none; border-top: 1px solid var(--line); margin: 10px 0; }
   }
 
   function difficultyInfo(t) {
-    var r = S.r, parts = [], total;
-    var opp = S.lib.Opposed;
-    var usingOpp = r.mode === "task" && r.useOpposed && A.opposedFor(opp, r.tokenId);
+    var r = S.r, opp = S.lib.Opposed, task = r.mode === "task";
+    var usingOpp = task && r.useOpposed && A.opposedFor(opp, r.tokenId);
     var base = usingOpp ? num(opp.value, 0) : r.baseDiff;
-    parts.push(usingOpp ? "Opposed " + base + " (" + opp.fromName + ")" : "Base " + base);
-    total = base;
-    if (r.applyMods && r.mode === "task") {
-      var p = S.lib.DiffPersistent || {}, o = S.lib.DiffOneTime || {};
-      if (num(p.value, 0)) { total += num(p.value, 0); parts.push((p.value > 0 ? "+" : "") + p.value + (p.reason ? " " + p.reason : "")); }
-      if (num(o.value, 0)) { total += num(o.value, 0); parts.push((o.value > 0 ? "+" : "") + o.value + (o.reason ? " " + o.reason : "") + " (one-time)"); }
-    }
-    if (r.mode === "task" && fatigued(t)) { total += 1; parts.push("+1 Fatigued"); }
-    if (r.mode === "task" && cumbersomeShipWeapon()) { total += 1; parts.push("+1 Cumbersome"); }   // p.227
-    total = Math.max(0, total);
-    if (total > 1 && awardOn(t, "SurgeonsDecoration")) { var sd = Math.max(1, total - 2); parts.push("-" + (total - sd) + " Surgeons’ Decoration"); total = sd; }   // p.175
-    return { total: total, parts: parts, opposed: usingOpp ? opp : null };
+    var d = root.Ops.taskDifficulty({ base: base, baseLabel: usingOpp ? "Opposed " + base + " (" + opp.fromName + ")" : "",
+      persistent: S.lib.DiffPersistent, oneTime: S.lib.DiffOneTime, useMods: r.applyMods && task,
+      fatigued: task && fatigued(t), cumbersome: task && cumbersomeShipWeapon(), surgeons: awardOn(t, "SurgeonsDecoration") });
+    return { total: d.total, parts: d.parts, opposed: usingOpp ? opp : null };
   }
 
   function boughtCount() { return S.r.buy.filter(function (b) { return b > 0; }).length; }
@@ -2004,7 +2177,7 @@ hr.sep { border: none; border-top: 1px solid var(--line); margin: 10px 0; }
   A.attackQualities = attackQualities;
 
   // Cost of the bought die in slot i (0-2). A free bonus die uses the first slot, so the next die costs 2 (p.255).
-  function freeDice() { return S.lib.Settings && S.lib.Settings.freeDiceCheap ? 0 : num(S.r.bonusDice, 0); }
+  function freeDice() { return root.Ops.freeSlots(S.r.bonusDice, S.lib.Settings); }
   function dieCost(i) { return R.dieCost(freeDice() + i + 1); }
   function costs(t) {
     var r = S.r, npc = A.isNPC(t), action = actionById(r.actionId);
@@ -2138,14 +2311,10 @@ hr.sep { border: none; border-top: 1px solid var(--line); margin: 10px 0; }
   // Legion of Honor: 2 bonus Momentum on a success, or ignore a complication. Medal of Honor: 2 bonus Momentum
   // on a success, once per task. Both once per mission (the Medal once per medal held).
   function resultAwardsCard(res, t) {
-    if (!t || t.isShip || res.npc || res.mode !== "task" || !t.p.Awards.length || !A.canEdit(t)) return null;
-    var won = res.success && !res.sac, open = res.comps.indexOf("open") >= 0, btns = [];
-    if (A.awardLeft(t, "LegionOfHonor") > 0) {
-      if (won) btns.push(h("button", { class: "btn small", onclick: function () { A.resultAward("LegionOfHonor", "momentum"); } }, "Legion of Honor: +2 bonus Momentum"));
-      if (open) btns.push(h("button", { class: "btn small", onclick: function () { A.resultAward("LegionOfHonor", "ignore"); } }, "Legion of Honor: ignore a complication"));
-    }
-    if (won && !res.awardResult.MedalOfHonor && A.awardLeft(t, "MedalOfHonor") > 0)
-      btns.push(h("button", { class: "btn small", onclick: function () { A.resultAward("MedalOfHonor", "momentum"); } }, "Medal of Honor: +2 bonus Momentum"));
+    if (!t || t.isShip || res.npc || !A.canEdit(t)) return null;
+    var btns = root.Ops.resultAwards(t.p, S.lib.Mission, res).map(function (o) {
+      return h("button", { class: "btn small", onclick: function () { return A.resultAward(o.key, o.how); } }, o.label);
+    });
     if (!btns.length) return null;
     return h("div", { class: "card" }, h("h3", null, "Awards", h("span", { class: "sub" }, "once per mission")), h("div", { class: "row" }, btns));
   }
@@ -2156,11 +2325,8 @@ hr.sep { border: none; border-top: 1px solid var(--line); margin: 10px 0; }
     if (how === "momentum" && (!res.success || res.sac)) return null;
     return A.useAward(t, key).then(function (ok) {
       if (!ok) return null;
-      var name = A.awardNamed(t, key), what;
-      res.awardResult[key] = true;
-      if (how === "ignore") { res.comps[res.comps.indexOf("open")] = "ignored"; what = "ignores a complication"; }
-      else { res.awardBonus = num(res.awardBonus, 0) + 2; res.bonusLeft += 2; what = "gains 2 bonus Momentum"; }
-      return A.chat(A.card(t.name + " uses the " + name, "Award", [A.esc(t.name + " " + what + ".")], "#f2c94c"));
+      var what = root.Ops.applyResultAward(res, key, how);
+      return A.chat(A.card(t.name + " uses the " + A.awardNamed(t, key), "Award", [A.esc(t.name + " " + what + ".")], "#f2c94c"));
     }).then(A.render).catch(A.fail);
   });
 
@@ -2236,10 +2402,7 @@ hr.sep { border: none; border-top: 1px solid var(--line); margin: 10px 0; }
   /* ---------------- post-roll actions ---------------- */
   // Re-rolls come first: not after Momentum is spent, a complication is bought off or ignored, an award is used on
   // the result, or the result is applied (a re-roll that removed a bought-off complication kept the Threat paid).
-  A.canReroll = function (res) {
-    return !!res && !res.spentLog.length && !res.applied && !res.comps.some(function (c) { return c !== "open"; }) &&
-      !Object.keys(res.awardResult || {}).length;
-  };
+  A.canReroll = function (res) { return root.Ops.canReroll(res); };
   A.rerollPicked = A.oneAtATime(function (source) {
     var res = S.r.result, t = roller();
     var idx = Object.keys(res.pick).filter(function (k) { return res.pick[k]; }).map(Number);
@@ -2314,22 +2477,8 @@ hr.sep { border: none; border-top: 1px solid var(--line); margin: 10px 0; }
     var leftover = res.rollLeft;
     var bank = leftover > 0 ? (res.npc ? A.addPools(0, leftover) : A.addPools(leftover, 0)) : Promise.resolve(null);
     return bank.then(function (pool) {
-      var rows = [];
-      if (res.spentLog.length) rows.push("Spent: " + A.esc(res.spentLog.join(", ")));
-      if (leftover > 0) {
-        if (res.npc) rows.push(leftover + " unspent Momentum added to Threat.");
-        else {
-          var added = pool ? num(pool.dMomentum, 0) : 0, lost = leftover - added;
-          rows.push(added + " Momentum saved to the group pool" + (lost ? " (" + lost + " lost: pool is full at " + R.MOMENTUM_CAP + ")" : "") + ".");
-        }
-      }
-      if (res.bonusLeft > 0) rows.push(res.bonusLeft + " bonus Momentum unspent (can't be saved).");
-      var bought = res.comps.filter(function (c) { return c === "bought"; }).length;
-      var ignored = res.comps.filter(function (c) { return c === "ignored"; }).length;
-      var accepted = res.comps.length - bought - ignored;
-      if (bought) rows.push(bought + " complication" + (bought > 1 ? "s" : "") + (res.npc ? " bought off with Threat." : " bought off (+" + bought * 2 + " Threat)."));
-      if (ignored) rows.push(ignored + " complication ignored (Legion of Honor).");
-      if (accepted) rows.push(accepted + " complication" + (accepted > 1 ? "s" : "") + " for the GM to apply.");
+      var rows = root.Ops.outcomeRows({ spentLog: res.spentLog, rollLeft: leftover, banked: pool ? num(pool.dMomentum, 0) : 0, npc: res.npc,
+        bonusLeft: res.bonusLeft, comps: res.comps }, A.esc);
       return rows.length ? A.chat(A.card(res.name + ": outcome", res.action ? res.action.name : "", rows, "#56d0e0")) : null;
     }).then(function () { A.newRoll(res.tokenId); A.render(); }).catch(A.fail);
   }
@@ -3049,7 +3198,7 @@ hr.sep { border: none; border-top: 1px solid var(--line); margin: 10px 0; }
     // p.278: at most 3 Stress recovered per character from one task. Up to 3 can be bought and waiting to be
     // given out at a time; what one character can't take stays to give to another.
     var by = res.extra.stressBy || (res.extra.stressBy = {});
-    function stressRoom(x) { return Math.min(3 - num(by[x.id], 0), x.p.Stress); }
+    function stressRoom(x) { return root.Ops.stressRoom(by, x.id, x.p.Stress); }
     b("Recover 1 Stress", 2, function (r) { r.extra.stressFix += 1; r.extra.stressBought = num(r.extra.stressBought, 0) + 1; }, res.extra.stressFix >= 3);
     card.appendChild(btns);
     var given = Object.keys(by).filter(function (id) { return by[id] > 0 && A.tok(id); }).map(function (id) { return A.tok(id).name + " " + by[id] + " of 3"; });
@@ -4378,44 +4527,28 @@ hr.sep { border: none; border-top: 1px solid var(--line); margin: 10px 0; }
   }
 
   // Resolves to true once the Injury is avoided and saved.
+  // How (p.292, pp.173-174): with Stress; for free with the Karagite Order; with Stress on the halved Severity with
+  // the Decoration of Gallantry; or, for a Notable or Major NPC, with Threat. The token changes and the message come
+  // from Ops.answerHit, the same as for remote players.
   function avoidInjury(t, inj, av) {
+    var how = av.award === "KaragiteOrderOfHeroism" ? "karagite" : av.award === "DecorationOfGallantry" ? "gallantry" : av.threat ? "threat" : "stress";
     return Promise.all([A.refreshTokens([t]), av.threat || av.award ? A.refreshPools() : null]).then(function () {
       var p = t.p;
       if (!(p.Injuries || []).some(function (i) { return i.id === inj.id; })) { A.toast(t.name + " no longer has that Injury."); return clearHits(inj.id).then(function () { return false; }); }
-      var cur = p.Injuries.filter(function (i) { return i.id === inj.id; })[0];
-      var list = p.Injuries.filter(function (i) { return i.id !== inj.id; });
-      var ch = { Injuries: list };
-      // Avoiding an Injury also prevents being Defeated by it (p.292). A hit still waiting for this choice never
-      // Defeated them, so Defeated stays as it is (they may have accepted another hit meanwhile). An Injury
-      // already accepted goes back to how things were before it.
-      if (!cur.pending) {
-        if (!list.length) ch.Defeated = 0;
-        else if (cur.prevDefeated !== undefined) ch.Defeated = cur.prevDefeated ? 1 : 0;
-      }
-      var jobs = [], msg;
-      // Awards (p.173-174): the Karagite Order avoids for free; the Decoration of Gallantry halves the Severity first.
-      if (av.award) {
-        if (A.awardLeft(t, av.award) < 1) { A.toast(A.awardNamed(t, av.award) + " has already been used this mission."); return false; }
-        ch.AwardUses = R.useAwardUses(p.AwardUses, S.lib.Mission, av.award);
-      }
-      if (av.award === "KaragiteOrderOfHeroism") {
-        msg = t.name + " avoids the injury for free (" + A.awardNamed(t, av.award) + ").";
-      } else if (av.threat) {
+      if (how === "threat") {
         if (p.Kind === "Notable NPC" && S.lib.NpcAvoidUsed[t.id]) { A.toast("This Notable NPC already avoided an injury this scene."); return false; }
         if (S.lib.Threat < av.threat) { A.toast("Not enough Threat."); return false; }
+      }
+      var r;
+      try { r = root.Ops.answerHit(t.name, p, inj.id, how, S.lib.Mission); } catch (e) { A.toast(String(e.message || e)); return false; }
+      var jobs = [];
+      if (how === "threat") {
         jobs.push(A.addPools(0, -av.threat, true));
         if (p.Kind === "Notable NPC") { var u = Object.assign({}, S.lib.NpcAvoidUsed); u[t.id] = 1; jobs.push(A.saveLib({ NpcAvoidUsed: u })); }
-        msg = t.name + " avoids the injury (GM spends " + av.threat + " Threat).";
-      } else {
-        var sev = av.halved || inj.severity;
-        var s = R.sufferStress(p.Stress, sev, R.stressMax(p));
-        ch.Stress = s.stress;
-        msg = t.name + " avoids the injury by taking " + s.taken + " Stress (" + s.stress + "/" + R.stressMax(p) + ")" + (s.complication ? " and suffers a complication (Stress track full)." : ".") +
-          (av.halved ? " " + A.awardNamed(t, av.award) + ": Severity " + inj.severity + " halved to " + av.halved + "." : "");
       }
-      jobs.push(A.saveToken(t, ch));
+      jobs.push(A.saveToken(t, r.ch));
       return Promise.all(jobs).then(function () { return clearHits(inj.id); })
-        .then(function () { return A.chat(A.card(t.name + ": Avoid Injury", inj.name, [A.esc(msg)], "#4cc38a")); })
+        .then(function () { return A.chat(A.card(r.title, inj.name, [A.esc(r.msg)], "#4cc38a")); })
         .then(function () { return true; });
     }).then(function (ok) { A.render(); return ok; }, function (e) { A.render(); try { A.fail(e); } catch (x) { /* shown */ } return false; });
   }
@@ -4425,10 +4558,10 @@ hr.sep { border: none; border-top: 1px solid var(--line); margin: 10px 0; }
     return A.refreshTokens([t]).then(function () {
       var found = (t.p.Injuries || []).filter(function (i) { return i.id === injuryId; })[0];
       if (!found) { A.toast(t.name + " no longer has that Injury."); return clearHits(injuryId); }
-      var list = t.p.Injuries.map(function (i) { return i.id === injuryId ? Object.assign({}, i, { pending: 0 }) : i; });
-      return A.saveToken(t, { Injuries: list, Defeated: 1 })
+      var r = root.Ops.answerHit(t.name, t.p, injuryId, "accept", S.lib.Mission);
+      return A.saveToken(t, r.ch)
         .then(function () { return clearHits(injuryId); })
-        .then(function () { return A.chat(A.card(t.name + " takes the Injury", found.name, [A.esc(t.name + " accepts a " + (found.kind === "deadly" ? "Deadly" : "Stun") + " Injury, severity " + found.severity + ", and is Defeated.")], "#b3261e")); });
+        .then(function () { return A.chat(A.card(r.title, found.name, [A.esc(r.msg)], "#b3261e")); });
     }).then(A.render, function (e) { A.render(); try { A.fail(e); } catch (x) { /* shown */ } });
   }
 

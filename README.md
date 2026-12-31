@@ -53,10 +53,10 @@ The remote add-on's default server address is `https://wizardsgate.net/sta-remot
 | `src/STA2e-TokenTypes/` | Campaign property package source |
 | `dist/` | Installable MapTool packages, built from `src/` |
 | `tools/build.py` | Package builder and source/package consistency check |
-| `tools/sync_shared.py` | Copies the shared rules, action data and mock MapTool from the core page into the remote page and the preview |
+| `tools/sync_shared.py` | Copies the shared code (rules, action data, operations, the window's core and the mock MapTool) from the core page into the remote page and the preview |
 | `tools/check_syntax.js` | Checks that the pages stay within the JavaScript MapTool's browser runs (ES2017) |
 | `tools/release_notes.py`, `release-notes/` | Release notes for each tag |
-| `tests/` | Rules tests (Node) and end-to-end tests of both pages and the relay (Playwright) |
+| `tests/` | Rules and operations tests (Node), end-to-end tests of both pages and the relay (Playwright), and checks in real MapTool (`tests/maptool/`) |
 | `STA2e-preview.html` | The add-on's window with sample characters, for trying it in any browser |
 
 Edit source under `src/`, run `python tools/sync_shared.py` and `python tools/build.py`, and commit both the source and the updated packages. `npm test` runs the syntax check and the tests; GitHub runs them on every push and pull request. [CONTRIBUTING.md](CONTRIBUTING.md) covers the workflow and releases.

@@ -2,8 +2,9 @@
 """Keep the shared code in step.
 
 The core page (src/STA2e/library/public/app.html) is the source. This copies its
-rules.js, data.js and mock.js sections into the remote page, and the whole page to
-STA2e-preview.html. Sections are delimited by /* ---- name ---- */ comments.
+rules.js, data.js, ops.js, core.js and mock.js sections into the remote page (so the
+Remote window runs players' rolls with the same code as the STA 2E window), and the
+whole page to STA2e-preview.html. Sections are delimited by /* ---- name ---- */ comments.
 
     python tools/sync_shared.py          # update the copies
     python tools/sync_shared.py --check  # exit 1 if a copy differs
@@ -17,7 +18,7 @@ REMOTE = ROOT / "src/STA2e-Remote/library/public/remote.html"
 PREVIEW = ROOT / "STA2e-preview.html"
 LIBJSON = ROOT / "src/STA2e/library.json"
 VERSION_MTS = ROOT / "src/STA2e/library/mtscript/public/api/version.mts"
-SHARED = ["rules.js", "data.js", "mock.js"]
+SHARED = ["rules.js", "data.js", "ops.js", "core.js", "mock.js"]
 
 
 def bounds(text, name):

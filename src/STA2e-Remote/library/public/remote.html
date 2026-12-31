@@ -1036,6 +1036,192 @@ input.join { font-family: monospace; font-size: 11px; color: var(--cyan); }
 })(this);
 
 ;
+/* ---- ops.js ---- */
+/*
+ * STA 2E operations shared by the STA 2E window and the remote add-on's runners: pure functions that work out what a
+ * roll, an award or a hit does to a character, and the words that go with it. No DOM, no MapTool. Both pages call
+ * these, so a rules fix made here reaches the window and remote players alike.
+ */
+(function (root) {
+  "use strict";
+  var R = root.Rules || (typeof require === "function" ? require("./rules.js") : null);
+
+  var STRESS_CAP = 3;   // Recover Stress: at most 3 per character from one task (p.278)
+
+  /* ---------------- dice and Difficulty ---------------- */
+
+  // Free bonus dice use up the cheapest purchase slots (p.255), unless the GM's house rule says they don't.
+  function freeSlots(bonusDice, settings) { return settings && settings.freeDiceCheap ? 0 : Math.max(0, R.int(bonusDice)); }
+  function buyCost(count, bonusDice, settings) { return R.purchaseCost(Math.max(0, R.int(count)), freeSlots(bonusDice, settings)); }
+
+  // A task's Difficulty: the base, the GM's modifiers, Fatigue (p.278), Cumbersome (p.227), then the Surgeons'
+  // Decoration (-2, minimum 1, p.175; only when the Difficulty is above 1).
+  // o = { base, baseLabel, persistent: {value, reason}, oneTime: {value, reason}, useMods, fatigued, cumbersome, surgeons }
+  function taskDifficulty(o) {
+    var base = Math.max(0, R.int(o.base)), total = base, parts = [o.baseLabel || ("Base " + base)], oneTimeUsed = false, surgeonsApplied = false;
+    function mod(m, tag) {
+      var v = R.int(m && m.value);
+      if (!v) return false;
+      total += v;
+      parts.push((v > 0 ? "+" : "") + v + (m.reason ? " " + m.reason : "") + (tag || ""));
+      return true;
+    }
+    if (o.useMods) { mod(o.persistent); oneTimeUsed = mod(o.oneTime, " (one-time)"); }
+    if (o.fatigued) { total += 1; parts.push("+1 Fatigued"); }
+    if (o.cumbersome) { total += 1; parts.push("+1 Cumbersome"); }
+    total = Math.max(0, total);
+    if (o.surgeons && total > 1) {
+      var sd = Math.max(1, total - 2);
+      parts.push("-" + (total - sd) + " Surgeons\u2019 Decoration");
+      total = sd; surgeonsApplied = true;
+    }
+    return { total: total, parts: parts, oneTimeUsed: oneTimeUsed, surgeonsApplied: surgeonsApplied };
+  }
+
+  /* ---------------- awards (Core Rulebook pp.173-175) ---------------- */
+
+  function awardName(p, key) {
+    var a = ((p && p.Awards) || []).filter(function (x) { return (x.key || x.name) === key; })[0];
+    return a ? a.name : (R.awardByKey(key) || {}).name || key;
+  }
+  function awardLeft(p, mission, key) { return p ? R.awardLeft(p.Awards, p.AwardUses, mission, key) : 0; }
+
+  // The character's AwardUses after using one, or null if none is left this mission.
+  function awardUseChange(p, mission, key) {
+    return awardLeft(p, mission, key) < 1 ? null : R.useAwardUses(p.AwardUses, mission, key);
+  }
+
+  // Awards a character can use before rolling, held with a use left. c = { mode, focus, dept, deptValue, direct }.
+  function preRollAwards(p, mission, c) {
+    var out = [];
+    if (!p || !Array.isArray(p.Awards) || !p.Awards.length) return out;
+    if (c.mode === "task" && c.focus) out.push({ key: "StarCross", label: "Star Cross", note: "double the focus range: dice up to " + 2 * Math.max(1, R.int(c.deptValue, 1)) + " are criticals" });
+    if (c.mode === "assist" && c.direct) out.push({ key: "PikeMedalOfValor", label: "Christopher Pike Medal of Valor", note: "your Direct die counts as a 1" });
+    if (c.mode === "task" && c.dept === "Medicine") out.push({ key: "SurgeonsDecoration", label: "Starfleet Surgeons\u2019 Decoration", note: "Difficulty -2 (minimum 1)" });
+    return out.filter(function (x) { return awardLeft(p, mission, x.key) > 0; });
+  }
+
+  // Awards offered on a task's result: the Legion of Honor (+2 bonus Momentum on a success, or ignore a complication)
+  // and the Medal of Honor (+2 bonus Momentum on a success, once per task). [{ key, how, label }]
+  function resultAwards(p, mission, res) {
+    var out = [];
+    if (!p || !Array.isArray(p.Awards) || !p.Awards.length || !res || (res.mode && res.mode !== "task")) return out;
+    var won = res.success && !res.sac;
+    if (awardLeft(p, mission, "LegionOfHonor") > 0) {
+      if (won) out.push({ key: "LegionOfHonor", how: "momentum", label: "Legion of Honor: +2 bonus Momentum" });
+      if ((res.comps || []).indexOf("open") >= 0) out.push({ key: "LegionOfHonor", how: "ignore", label: "Legion of Honor: ignore a complication" });
+    }
+    if (won && !(res.awardResult || {}).MedalOfHonor && awardLeft(p, mission, "MedalOfHonor") > 0)
+      out.push({ key: "MedalOfHonor", how: "momentum", label: "Medal of Honor: +2 bonus Momentum" });
+    return out;
+  }
+
+  // Apply one of those to the result. Returns what happened, for the chat card, or "" if it no longer applies.
+  function applyResultAward(res, key, how) {
+    if (how === "ignore") {
+      var i = (res.comps || []).indexOf("open");
+      if (i < 0) return "";
+      res.comps[i] = "ignored";
+    } else {
+      if (!res.success || res.sac) return "";
+      res.awardBonus = R.int(res.awardBonus) + 2;
+      res.bonusLeft = R.int(res.bonusLeft) + 2;
+    }
+    res.awardResult = res.awardResult || {};
+    res.awardResult[key] = true;
+    return how === "ignore" ? "ignores a complication" : "gains 2 bonus Momentum";
+  }
+
+  /* ---------------- results ---------------- */
+
+  // Re-rolls come first: not after a Momentum spend, a complication bought off or ignored, an award used on the
+  // result, or the result applied (a re-roll that removed a bought-off complication used to keep the Threat paid).
+  function canReroll(res) {
+    return !!res && !(res.spentLog || []).length && !res.applied && !(res.comps || []).some(function (c) { return c !== "open"; }) &&
+      !Object.keys(res.awardResult || {}).length;
+  }
+
+  // Stress a character can still recover from this task: what's left of the cap of 3, and no more than they have.
+  function stressRoom(given, id, stress) { return Math.max(0, Math.min(STRESS_CAP - R.int((given || {})[id]), R.int(stress))); }
+
+  // The rows of a roll's outcome card. o = { spentLog, rollLeft, banked, npc, bonusLeft, comps }; esc escapes text.
+  function outcomeRows(o, esc) {
+    var rows = [], left = R.int(o.rollLeft);
+    if ((o.spentLog || []).length) rows.push("Spent: " + esc(o.spentLog.join(", ")));
+    if (left > 0) {
+      if (o.npc) rows.push(left + " unspent Momentum added to Threat.");
+      else {
+        var added = R.int(o.banked), lost = left - added;
+        rows.push(added + " Momentum saved to the group pool" + (lost ? " (" + lost + " lost: pool is full at " + R.MOMENTUM_CAP + ")" : "") + ".");
+      }
+    }
+    if (R.int(o.bonusLeft) > 0) rows.push(o.bonusLeft + " bonus Momentum unspent (can't be saved).");
+    var comps = o.comps || [];
+    var bought = comps.filter(function (c) { return c === "bought"; }).length, ignored = comps.filter(function (c) { return c === "ignored"; }).length;
+    var stand = comps.length - bought - ignored;
+    function n(k, word) { return k + " " + word + (k > 1 ? "s" : ""); }
+    if (bought) rows.push(n(bought, "complication") + (o.npc ? " bought off with Threat." : " avoided (+" + bought * R.COMPLICATION_BUYOFF + " Threat)."));
+    if (ignored) rows.push(n(ignored, "complication") + " ignored (Legion of Honor).");
+    if (stand) rows.push(n(stand, "complication") + " for the GM to apply.");
+    return rows;
+  }
+
+  /* ---------------- hits (p.292) ---------------- */
+
+  // Answer a waiting hit. how: "accept"; "stress" (avoid it by taking Stress); "karagite" (avoid it for free, p.173);
+  // "gallantry" (halve the Severity, rounding up, then avoid it with Stress, p.174); or "threat" (an NPC avoids it;
+  // the caller spends the Threat). Returns { ch: token changes, msg, title, accepted }. Throws an Error that can be
+  // shown to the player when it can't be done.
+  var HIT_AWARD = { karagite: "KaragiteOrderOfHeroism", gallantry: "DecorationOfGallantry" };
+  function answerHit(name, p, injuryId, how, mission) {
+    var inj = (p.Injuries || []).filter(function (i) { return i.id === injuryId; })[0];
+    if (!inj) throw new Error("That hit has already been answered.");
+    var sev = Math.max(1, R.int(inj.severity, 1)), kind = inj.kind === "deadly" ? "Deadly" : "Stun";
+    if (how === "accept") {
+      return {
+        accepted: true, title: name + " takes the Injury",
+        ch: { Injuries: p.Injuries.map(function (i) { return i.id === injuryId ? Object.assign({}, i, { pending: 0 }) : i; }), Defeated: 1 },
+        msg: name + " accepts a " + kind + " Injury, severity " + inj.severity + ", and is Defeated."
+      };
+    }
+    var rest = p.Injuries.filter(function (i) { return i.id !== injuryId; }), ch = { Injuries: rest }, msg;
+    // Avoiding an Injury also prevents being Defeated by it. A hit still waiting for this choice never Defeated them,
+    // so Defeated stays as it is; an Injury already accepted goes back to how things were before it.
+    if (!inj.pending) {
+      if (!rest.length) ch.Defeated = 0;
+      else if (inj.prevDefeated !== undefined) ch.Defeated = inj.prevDefeated ? 1 : 0;
+    }
+    var award = HIT_AWARD[how] || "";
+    if (award) {
+      var uses = awardUseChange(p, mission, award);
+      if (!uses) throw new Error(awardName(p, award) + " has already been used this mission.");
+      ch.AwardUses = uses;
+    }
+    if (how === "karagite") msg = name + " avoids the injury for free (" + awardName(p, award) + ").";
+    else if (how === "threat") msg = name + " avoids the injury (GM spends " + sev + " Threat).";
+    else {
+      var s = how === "gallantry" ? Math.ceil(sev / 2) : sev, av = R.canAvoidInjury(p, s), mx = R.stressMax(p);
+      if (!av.ok || av.threat) throw new Error(av.reason || "This Injury can't be avoided with Stress.");
+      var st = R.sufferStress(p.Stress, s, mx);
+      ch.Stress = st.stress;
+      msg = name + " avoids the injury by taking " + st.taken + " Stress (" + st.stress + "/" + mx + ")" +
+        (st.complication ? " and suffers a complication (Stress track full)." : ".") +
+        (how === "gallantry" ? " " + awardName(p, award) + ": Severity " + inj.severity + " halved to " + s + "." : "");
+    }
+    return { accepted: false, title: name + ": Avoid Injury", ch: ch, msg: msg };
+  }
+
+  var api = {
+    STRESS_CAP: STRESS_CAP, freeSlots: freeSlots, buyCost: buyCost, taskDifficulty: taskDifficulty,
+    awardName: awardName, awardLeft: awardLeft, awardUseChange: awardUseChange, preRollAwards: preRollAwards,
+    resultAwards: resultAwards, applyResultAward: applyResultAward, canReroll: canReroll, stressRoom: stressRoom,
+    outcomeRows: outcomeRows, answerHit: answerHit
+  };
+  if (typeof module !== "undefined" && module.exports) module.exports = api;
+  else root.Ops = api;
+})(this);
+
+;
 /* ---- core.js ---- */
 /*
  * STA 2E app core: MapTool bridge, state, token model, DOM helpers, chat cards.
@@ -1053,11 +1239,16 @@ input.join { font-family: monospace; font-size: 11px; color: var(--cyan); }
 
   A.CHAR_PROPS = R.ATTRIBUTES.concat(R.DEPARTMENTS, ["Kind", "Species", "Rank", "Role", "Focuses", "Values", "Talents",
     "Stress", "StressBonus", "Determination", "Injuries", "Defeated", "FatiguedAttribute", "Protection", "Weapons", "Traits", "Notes",
-    "Reputation", "Reprimands", "Awards", "AwardUses"]);
+    "TalentInfo", "TraitInfo", "Reputation", "Reprimands", "Awards", "AwardUses"]);
   A.SHIP_PROPS = R.SYSTEMS.concat(R.DEPARTMENTS, ["Class", "Registry", "Scale", "Shields", "ShieldsBonus", "ResistanceBonus",
-    "ShieldsRaised", "WeaponsArmed", "ReservePower", "ReroutedSystem", "RegainAttempts", "Breaches", "ShipWeapons",
-    "CrewQuality", "Effects", "Traits", "Talents", "TractorStrength", "Notes"]);
-  A.JSON_PROPS = { Focuses: [], Values: [], Talents: [], Injuries: [], Weapons: [], Traits: [], Breaches: {}, ShipWeapons: [], Effects: [], Awards: [], AwardUses: {} };
+    "ShieldsRaised", "ShieldsLowered", "WeaponsArmed", "ReservePower", "ReroutedSystem", "RegainAttempts", "Breaches", "ShipWeapons",
+    "CrewQuality", "Effects", "Traits", "Talents", "TractorStrength", "Notes", "TalentInfo", "TraitInfo"]);
+  // Extra properties on tokens exported from the STA character builder for MapTool (converted on load).
+  A.BUILDER_PROPS = ["BuilderExport", "Edition", "Pronouns", "Assignment", "Reputation", "Reprimands", "Awards", "StressMax", "Resistance", "PersonalThreat",
+    "SpeciesAbility", "Equipment", "Background", "Description", "SheetLink", "ServiceYear", "MissionProfile", "Refits", "Shields",
+    "CrewSupport", "Power", "Kind", "Talents", "Traits", "Weapons", "ShipWeapons", "Values", "Focuses"];
+  A.JSON_PROPS = { Focuses: [], Values: [], Talents: [], Injuries: [], Weapons: [], Traits: [], Breaches: {}, ShipWeapons: [], Effects: [],
+    TalentInfo: {}, TraitInfo: {}, Awards: [], AwardUses: {} };
   A.LIB_KEYS = ["Momentum", "Threat", "Assists", "DiffPersistent", "DiffOneTime", "Opposed", "ActiveShip", "Settings", "NpcAvoidUsed", "Extended", "Hits", "Mission"];
   A.KINDS = ["Main", "Supporting", "Minor NPC", "Notable NPC", "Major NPC"];
 
@@ -1094,7 +1285,7 @@ input.join { font-family: monospace; font-size: 11px; color: var(--cyan); }
   var S = A.S = {
     ctx: { isGM: true, player: "", tokens: [], selected: [], impersonated: "" },
     lib: { Momentum: 0, Threat: 0, Assists: {}, DiffPersistent: { value: 0, reason: "" }, DiffOneTime: { value: 0, reason: "" },
-      Opposed: null, ActiveShip: null, Settings: {}, NpcAvoidUsed: {}, Extended: [] },
+      Opposed: null, ActiveShip: null, Settings: {}, NpcAvoidUsed: {}, Extended: [], Hits: {}, Mission: 0 },
     tokens: {},      // id -> token model
     order: [],       // token ids in display order
     tab: "roll",
@@ -1124,6 +1315,8 @@ input.join { font-family: monospace; font-size: 11px; color: var(--cyan); }
       R.DEPARTMENTS.forEach(function (k) { p[k] = num(p[k], 1); });
       p.Scale = num(p.Scale, 4); p.ShieldsBonus = num(p.ShieldsBonus, 0); p.ResistanceBonus = num(p.ResistanceBonus, 0);
       p.ShieldsRaised = num(p.ShieldsRaised, 1); p.WeaponsArmed = num(p.WeaponsArmed, 0);
+      // Shields total when they were lowered this scene (p.305: raising restores it). null = restore to maximum.
+      p.ShieldsLowered = num(p.ShieldsLowered, null);
       p.ReservePower = num(p.ReservePower, 1); p.RegainAttempts = num(p.RegainAttempts, 0);
       p.TractorStrength = num(p.TractorStrength, Math.max(1, p.Scale - 1));
       p.ReroutedSystem = p.ReroutedSystem || ""; p.CrewQuality = p.CrewQuality || "";
@@ -1141,12 +1334,17 @@ input.join { font-family: monospace; font-size: 11px; color: var(--cyan); }
       p.Defeated = num(p.Defeated, 0); p.Protection = num(p.Protection, 0);
       p.FatiguedAttribute = p.FatiguedAttribute || "";
       ["Focuses", "Values", "Talents", "Injuries", "Weapons", "Traits"].forEach(function (k) { if (!Array.isArray(p[k])) p[k] = []; });
-      // Reputation, Reprimands and Starfleet awards, as in the STA 2E add-on 1.9.
+      // Reputation 0-5 (p.173; 3 to start), Reprimands, and Starfleet awards as the builder exports them.
       p.Reputation = R.clamp(num(p.Reputation, 3), 0, 5); p.Reprimands = Math.max(0, num(p.Reprimands, 0));
       p.Awards = R.normalizeAwards(p.Awards);
       if (!p.AwardUses || typeof p.AwardUses !== "object" || Array.isArray(p.AwardUses)) p.AwardUses = {};
     }
     ["Species", "Rank", "Role", "Class", "Registry", "Notes"].forEach(function (k) { if (p[k] === undefined || p[k] === null) p[k] = ""; });
+    ["TalentInfo", "TraitInfo"].forEach(function (k) { if (!p[k] || typeof p[k] !== "object" || Array.isArray(p[k])) p[k] = {}; });
+    // Lists are names; anything else (e.g. an unconverted builder export) is shown by name.
+    ["Focuses", "Values", "Talents", "Traits"].forEach(function (k) {
+      if (Array.isArray(p[k])) p[k] = p[k].map(function (x) { return x && typeof x === "object" ? String(x.name || "") : x; }).filter(function (x) { return x !== ""; });
+    });
     return p;
   }
 
@@ -1168,6 +1366,37 @@ input.join { font-family: monospace; font-size: 11px; color: var(--cyan); }
     return /NPC/.test(t.p.Kind);
   };
   A.canEdit = function (t) { return !!t && (S.ctx.isGM || t.owner); };
+  // Whose sheet a player may open on the Character and Ship tabs: their own, the other player characters and the
+  // players' ship, and NPCs only when the GM allows it. (A player's window still reads an NPC's numbers to work out
+  // an attack on it; this keeps the sheet itself out of view.)
+  // Awards (Core Rulebook pp.173-175): uses left this mission, and using one. useAward re-reads the token and the
+  // pools (so the mission number is current after Start Mission) just before saving, which makes it unlikely that
+  // two windows both take the last use; it resolves false (with a message) if none is left.
+  A.awardLeft = function (t, key) { return t && !t.isShip ? R.awardLeft(t.p.Awards, t.p.AwardUses, S.lib.Mission, key) : 0; };
+  A.awardNamed = function (t, key) {
+    var a = t && !t.isShip ? t.p.Awards.filter(function (x) { return (x.key || x.name) === key; })[0] : null;
+    return a ? a.name : (R.awardByKey(key) || {}).name || key;
+  };
+  A.useAward = function (t, key, also) {
+    return Promise.all([A.refreshTokens([t]), A.refreshPools()]).then(function () {
+      var uses = root.Ops.awardUseChange(t.p, S.lib.Mission, key);
+      if (!uses) { A.toast(A.awardNamed(t, key) + " has already been used this mission."); return false; }
+      return A.saveToken(t, Object.assign({ AwardUses: uses }, also || {})).then(function () { return true; });
+    });
+  };
+  A.canView = function (t) {
+    return !!t && (S.ctx.isGM || !!t.owner || !A.isNPC(t) || !!(S.lib.Settings && S.lib.Settings.playersSeeNpcSheets));
+  };
+  // Minor NPCs, and supporting characters with no Values, are Defeated by any successful attack and can't Avoid Injury (p.291, p.347).
+  A.avoidOption = function (t, severity) {
+    var av = R.canAvoidInjury(t.p, severity);
+    if (av.ok && av.threat && t.p.Kind === "Notable NPC" && (S.lib.NpcAvoidUsed || {})[t.id])
+      return { ok: false, used: true, reason: "Already avoided an Injury this scene (Notable NPCs can once per scene)" };
+    return av;
+  };
+  A.defeatedOutright = function (t) {
+    return !!t && !t.isShip && (t.p.Kind === "Minor NPC" || (t.p.Kind === "Supporting" && !(Array.isArray(t.p.Values) && t.p.Values.length)));
+  };
   A.tok = function (id) { return S.tokens[id] || null; };
   A.chars = function () { return S.order.map(A.tok).filter(function (t) { return t && !t.isShip; }); };
   A.ships = function () { return S.order.map(A.tok).filter(function (t) { return t && t.isShip; }); };
@@ -1190,7 +1419,7 @@ input.join { font-family: monospace; font-size: 11px; color: var(--cyan); }
         if (!metas[m.id]) { metas[m.id] = m; order.push(m.id); }
       });
       var list = order.map(function (id) { return { id: id, map: metas[id].map }; });
-      var props = A.CHAR_PROPS.concat(A.SHIP_PROPS, A.DERIVED_CHAR, A.DERIVED_SHIP).filter(function (k, i, arr) { return arr.indexOf(k) === i; });
+      var props = A.CHAR_PROPS.concat(A.SHIP_PROPS, A.DERIVED_CHAR, A.DERIVED_SHIP, A.BUILDER_PROPS).filter(function (k, i, arr) { return arr.indexOf(k) === i; });
       return Promise.all([
         list.length ? A.api("tokenGet", { tokens: list, props: props }) : Promise.resolve({}),
         A.api("libGet", { keys: A.LIB_KEYS })
@@ -1205,8 +1434,27 @@ input.join { font-family: monospace; font-size: 11px; color: var(--cyan); }
         });
         A.setLib(res[1] || {});
         S.loading = false; S.error = "";
+        return A.autoConvertBuilder ? A.autoConvertBuilder() : null;
       });
     }).catch(function (e) { S.loading = false; S.error = String(e && e.message || e); });
+  };
+
+  // Re-read some tokens from MapTool just before a change is worked out from their current values, so a save
+  // never puts back what someone else changed since this window last loaded (damage the GM applied, say).
+  A.refreshTokens = function (list) {
+    var seen = {}, toks = (list || []).filter(function (t) { if (!t || !t.id || seen[t.id]) return false; seen[t.id] = 1; return true; });
+    if (!toks.length) return Promise.resolve();
+    var props = A.CHAR_PROPS.concat(A.SHIP_PROPS, A.DERIVED_CHAR, A.DERIVED_SHIP, A.BUILDER_PROPS).filter(function (k, i, arr) { return arr.indexOf(k) === i; });
+    return A.api("tokenGet", { tokens: toks.map(function (t) { return { id: t.id, map: t.map }; }), props: props }).then(function (data) {
+      toks.forEach(function (t) {
+        var d = data && data[t.id];
+        if (!d) throw new Error("MapTool can't find " + t.name + " on map “" + t.map + "”. It may have moved to another map, or the map was renamed. Press ⟳ and try again.");
+        if (d.name) t.name = d.name;
+        if (d.type) { t.type = d.type; t.isShip = d.type === A.SHIP_TYPE; t.isSTA = t.isShip || d.type === A.CHAR_TYPE; }
+        t.raw = d.props || {};
+        t.p = normalize({ type: t.type, props: t.raw });
+      });
+    });
   };
 
   A.setLib = function (raw) {
@@ -1223,12 +1471,12 @@ input.join { font-family: monospace; font-size: 11px; color: var(--cyan); }
     if (!L.ActiveShip || typeof L.ActiveShip !== "object" || !L.ActiveShip.id) L.ActiveShip = null;
     L.Settings = asJson(raw.Settings, {});
     L.NpcAvoidUsed = asJson(raw.NpcAvoidUsed, {});
-    L.Mission = num(raw.Mission, 0);
-    L.Hits = asJson(raw.Hits, {});
-    if (!L.Hits || typeof L.Hits !== "object" || Array.isArray(L.Hits)) L.Hits = {};
     // Extended tasks: stored as {list:[...]} so the data-store key stays an object.
     var ext = asJson(raw.Extended, { list: [] });
     L.Extended = (ext && Array.isArray(ext.list)) ? ext.list : [];
+    L.Mission = num(raw.Mission, 0);   // counts Mission starts; award uses are per mission
+    L.Hits = asJson(raw.Hits, {});
+    if (!L.Hits || typeof L.Hits !== "object" || Array.isArray(L.Hits)) L.Hits = {};
   };
 
   A.refreshPools = function () {
@@ -1247,9 +1495,50 @@ input.join { font-family: monospace; font-size: 11px; color: var(--cyan); }
     return A.api("libSet", { values: out }).then(checkRefused);
   };
 
-  A.saveExtended = function (list) {
-    S.lib.Extended = list;
-    return A.api("libSet", { values: { Extended: { list: list } } }).then(checkRefused);
+
+  // Bank or use assists as a change, so assists banked by two players at once are both kept (api/assists).
+  // add: {tokenId: [entries]}, remove: {tokenId: [assist ids]}.
+  A.changeAssists = function (add, remove) {
+    return A.api("assists", { add: add || {}, remove: remove || {} }).then(function (res) {
+      if (!res || !num(res.ok, 0)) throw new Error("MapTool didn't update the banked assists.");
+      S.lib.Assists = (res.Assists && typeof res.Assists === "object") ? res.Assists : {};
+      return res;
+    });
+  };
+
+  // Hits waiting for the target's choice: avoid the Injury or accept it (api/hits). add: {hitId: hit}, remove: [hitId].
+  A.changeHits = function (add, remove) {
+    return A.api("hits", { add: add || {}, remove: remove || [] }).then(function (res) {
+      if (!res || !num(res.ok, 0)) throw new Error("MapTool didn't update the waiting hits.");
+      S.lib.Hits = (res.Hits && typeof res.Hits === "object" && !Array.isArray(res.Hits)) ? res.Hits : {};
+      return res;
+    });
+  };
+
+  // Create or remove one extended task or consequence (GM), without rewriting the others (api/extendedPatch).
+  A.createExtended = function (x) {
+    return A.api("extendedPatch", { create: x }).then(function (res) {
+      checkRefused(res);
+      if (!res || !num(res.ok, 0)) throw new Error("MapTool didn't save the new extended task.");
+      if (Array.isArray(res.list)) S.lib.Extended = res.list;
+      return res;
+    });
+  };
+  A.removeExtended = function (id) {
+    return A.api("extendedPatch", { id: id, remove: 1 }).then(function (res) {
+      checkRefused(res);
+      if (Array.isArray(res.list)) S.lib.Extended = res.list;
+      return res;
+    });
+  };
+  // Change one extended task without rewriting the others (api/extendedPatch).
+  A.patchExtended = function (id, patch) {
+    return A.api("extendedPatch", { id: id, patch: patch }).then(function (res) {
+      checkRefused(res);
+      if (!res || !num(res.found, 0)) throw new Error("That extended task no longer exists. Press ⟳ to reload.");
+      if (Array.isArray(res.list)) S.lib.Extended = res.list;
+      return res;
+    });
   };
 
   // The API macros refuse writes the caller isn't allowed to make (see api/libSet and api/tokenSet).
@@ -1273,11 +1562,24 @@ input.join { font-family: monospace; font-size: 11px; color: var(--cyan); }
     return A.api("poolAdd", { momentum: dMomentum || 0, threat: dThreat || 0, strict: strict ? 1 : 0 }).then(function (res) {
       if (res && res.Momentum !== undefined) { S.lib.Momentum = num(res.Momentum, S.lib.Momentum); S.lib.Threat = num(res.Threat, S.lib.Threat); }
       if (!res || !num(res.ok, 0)) {
+        if (A.render) A.render();   // show the real pools the macro just reported, not the out-of-date ones
         var msg = POOL_ERRORS[res && res.error] || "MapTool didn't update the pools.";
         throw new Error(msg + (res && /^notEnough/.test(res.error) ? " (Momentum " + S.lib.Momentum + ", Threat " + S.lib.Threat + ")." : ""));
       }
       return res;
     });
+  };
+
+  // Pool checks made before a request use the pools on screen, which can be a few seconds out of date.
+  // When one fails, re-read the pools and run the action once more before refusing it.
+  var poolRetry = false;
+  A.poolShort = function (retry, msg) {
+    if (poolRetry) { A.toast(typeof msg === "function" ? msg() : msg); return Promise.resolve(); }
+    return A.refreshPools().then(function () {
+      A.render();
+      poolRetry = true;
+      try { return retry(); } finally { poolRetry = false; }
+    }).catch(A.fail);
   };
 
   /* ---------------- stat-sheet display fields ----------------
@@ -1360,6 +1662,8 @@ input.join { font-family: monospace; font-size: 11px; color: var(--cyan); }
   A.moveToView = function (t) {
     return A.api("tokenMove", { id: t.id, map: t.map }).then(function (res) {
       if (res && res.ok) { A.toast(t.name + " moved to the middle of your view", true); return; }
+      if (res && res.error === "notAllowed") return A.toast("Only the GM or " + t.name + "'s owner can move it.");
+      if (res && res.error === "noToken") return A.toast(t.name + " isn't on that map any more. Press \u27f3 to reload.");
       A.toast("Switch MapTool to the map \u201c" + t.map + "\u201d first, then try again.");
     });
   };
@@ -1376,7 +1680,7 @@ input.join { font-family: monospace; font-size: 11px; color: var(--cyan); }
         if (v === null || v === undefined || v === false) return;
         if (k === "class") el.className = v;
         else if (k === "style") el.setAttribute("style", v);
-        else if (k.indexOf("on") === 0 && typeof v === "function") el.addEventListener(k.slice(2), v);
+        else if (k.indexOf("on") === 0 && typeof v === "function") el.addEventListener(k.slice(2), k === "onclick" ? oneClick(el, v) : v);
         else if (k === "value") el.value = v;
         else if (k === "checked") el.checked = !!v;
         else if (k === "text") el.textContent = v;
@@ -1386,6 +1690,20 @@ input.join { font-family: monospace; font-size: 11px; color: var(--cyan); }
     }
     for (var i = 2; i < arguments.length; i++) append(el, arguments[i]);
     return el;
+  }
+  // A click handler that returns a promise (a save, a roll) blocks further clicks on its button until the promise
+  // settles, so a double-click can't do the job twice.
+  function oneClick(el, fn) {
+    return function () {
+      if (el.staBusy) return undefined;
+      var r = fn.apply(this, arguments);
+      if (r && typeof r.then === "function") {
+        el.staBusy = true;
+        var done = function () { el.staBusy = false; };
+        r.then(done, done);
+      }
+      return r;
+    };
   }
   function append(el, c) {
     if (c === null || c === undefined || c === false) return;
@@ -1704,7 +2022,7 @@ input.join { font-family: monospace; font-size: 11px; color: var(--cyan); }
  */
 (function (root) {
   "use strict";
-  var A = root.App, R = root.Rules, S = A.S, h = A.h, num = A.num, esc = A.esc;
+  var A = root.App, R = root.Rules, Ops = root.Ops, S = A.S, h = A.h, num = A.num, esc = A.esc;
 
   var RNS = "net.wizardsgate.sta2e.remote";
   // The oldest STA 2E add-on this one works with: awards (1.9.0) and api/hits (1.8.0).
@@ -1807,25 +2125,15 @@ input.join { font-family: monospace; font-size: 11px; color: var(--cyan); }
     };
   }
 
-  /* ---------------- awards (Core Rulebook pp.173-175), as in the STA 2E add-on 1.9 ---------------- */
-  function awardLeft(t, key) { return t && !t.isShip ? R.awardLeft(t.p.Awards, t.p.AwardUses, S.lib.Mission, key) : 0; }
-  function awardNamed(t, key) {
-    var a = t ? t.p.Awards.filter(function (x) { return (x.key || x.name) === key; })[0] : null;
-    return a ? a.name : (R.awardByKey(key) || {}).name || key;
-  }
+  /* ---------------- awards (Core Rulebook pp.173-175): the shared operations, as in the STA 2E window ---------------- */
+  var awardLeft = A.awardLeft, awardNamed = A.awardNamed;
   // Re-read everything, then mark one use. Rejects if none is left (another window may have just used it).
   function useAward(t, key, also) {
     return A.loadAll().then(function () {
-      var fresh = A.tok(t.id) || t;
-      if (awardLeft(fresh, key) < 1) throw new Error(awardNamed(fresh, key) + " has already been used this mission.");
-      return A.saveToken(fresh, Object.assign({ AwardUses: R.useAwardUses(fresh.p.AwardUses, S.lib.Mission, key) }, also || {}));
+      var fresh = A.tok(t.id) || t, uses = Ops.awardUseChange(fresh.p, S.lib.Mission, key);
+      if (!uses) throw new Error(awardNamed(fresh, key) + " has already been used this mission.");
+      return A.saveToken(fresh, Object.assign({ AwardUses: uses }, also || {}));
     });
-  }
-  // Awards a remote player can use before a roll: Star Cross with a focus, the Surgeons' Decoration on Medicine.
-  // (The Pike Medal needs a Direct, which remote players don't roll yet.)
-  function rollAwardOptions(t) {
-    return [{ key: "StarCross", needs: "focus" }, { key: "SurgeonsDecoration", needs: "Medicine" }]
-      .filter(function (x) { return awardLeft(t, x.key) > 0; });
   }
 
   /* ---------------- hits waiting for the character's choice (p.292) ---------------- */
@@ -1941,7 +2249,7 @@ input.join { font-family: monospace; font-size: 11px; color: var(--cyan); }
     return res;
   }
   // p.278: Recover Stress is capped at 3 per character from one task. `res` (optional) adds how many each has had.
-  var STRESS_CAP = 3;
+  var STRESS_CAP = Ops.STRESS_CAP;
   function stressGiven(res, id) { return num(((res && res.stressBy) || {})[id], 0); }
   function allies(res) {
     return A.chars().filter(function (t) { return t.isSTA && R.stressMax(t.p) > 0 && (t.p.Kind === "Main" || t.p.Kind === "Supporting"); })
@@ -1973,21 +2281,10 @@ input.join { font-family: monospace; font-size: 11px; color: var(--cyan); }
     return v;
   }
   // Legion of Honor: +2 bonus Momentum on a success, or ignore a complication. Medal of Honor: +2 on a success, once per task.
-  function resultAwardOptions(res, t) {
-    if (!t) return [];
-    var won = res.success && !res.sac, out = [];
-    if (awardLeft(t, "LegionOfHonor") > 0) {
-      if (won) out.push({ key: "LegionOfHonor", how: "momentum", label: "Legion of Honor: +2 bonus Momentum" });
-      if (res.comps.indexOf("open") >= 0) out.push({ key: "LegionOfHonor", how: "ignore", label: "Legion of Honor: ignore a complication" });
-    }
-    if (won && !(res.awardResult || {}).MedalOfHonor && awardLeft(t, "MedalOfHonor") > 0) out.push({ key: "MedalOfHonor", how: "momentum", label: "Medal of Honor: +2 bonus Momentum" });
-    return out;
-  }
+  function resultAwardOptions(res, t) { return t ? Ops.resultAwards(t.p, S.lib.Mission, res) : []; }
   function touch(res) { res.v = (res.v || 0) + 1; res.at = Date.now(); }
   // Re-rolls come first: not after a Momentum spend, a complication avoided or ignored, or an award used on the result.
-  function canReroll(res) {
-    return !res.spentLog.length && !res.comps.some(function (c) { return c !== "open"; }) && !Object.keys(res.awardResult || {}).length;
-  }
+  function canReroll(res) { return Ops.canReroll(res); }
 
   function rollCardHtml(res) {
     var ev = res.ev, rows = [];
@@ -2024,10 +2321,12 @@ input.join { font-family: monospace; font-size: 11px; color: var(--cyan); }
     var perfect = !!cmd.perfect;
     if (perfect && (p.Kind !== "Main" || p.Determination < 1)) throw new Error("No Determination to spend.");
     var awardsAsked = (Array.isArray(cmd.awards) ? cmd.awards : []).map(String).filter(function (k, i, a) { return a.indexOf(k) === i; });
+    // Awards before rolling, as in the window (the Pike Medal needs a Direct, which remote players don't roll yet).
+    var offered = Ops.preRollAwards(p, S.lib.Mission, { mode: "task", focus: focus, dept: dept, deptValue: p[dept] }).map(function (x) { return x.key; });
     awardsAsked.forEach(function (k) {
-      if (!rollAwardOptions(t).some(function (x) { return x.key === k; })) throw new Error(awardNamed(t, k) + " can't be used on this roll (not held, or already used this mission).");
       if (k === "StarCross" && !focus) throw new Error("Star Cross needs a focus on the roll.");
       if (k === "SurgeonsDecoration" && dept !== "Medicine") throw new Error("The Surgeons\u2019 Decoration is for Medicine tasks.");
+      if (offered.indexOf(k) < 0) throw new Error(awardNamed(t, k) + " can't be used on this roll (not held, or already used this mission).");
     });
     var cost = 0;
     var sh = null;
@@ -2045,20 +2344,14 @@ input.join { font-family: monospace; font-size: 11px; color: var(--cyan); }
     return before.then(function () { return A.refreshPools(); }).then(function () {
       // p.255: a free bonus die uses the first purchase slot, so the next die costs 2 (unless the GM's house rule is on).
       var freeCheap = !!(S.lib.Settings && S.lib.Settings.freeDiceCheap);
-      cost = R.purchaseCost(buy, freeCheap ? 0 : bonusDice);
+      cost = Ops.buyCost(buy, bonusDice, S.lib.Settings);
       if (!payThreat && cost > S.lib.Momentum) throw new Error("Not enough Momentum in the pool (" + S.lib.Momentum + ") to buy " + buy + " dice (" + cost + " Momentum" + (bonusDice && !freeCheap ? ", as the free bonus dice use the cheapest slots" : "") + "). Pay with Threat instead.");
       var mx = R.stressMax(p), fatigued = mx > 0 && p.Stress >= mx;
-      var base = R.clamp(num(cmd.difficulty, 1), 0, 5), total = base, parts = ["Base " + base];
-      var dp = S.lib.DiffPersistent || {}, dot = S.lib.DiffOneTime || {};
-      var useMods = cmd.useMods !== false, usedOneTime = false;
-      if (useMods && num(dp.value, 0)) { total += num(dp.value, 0); parts.push((dp.value > 0 ? "+" : "") + dp.value + (dp.reason ? " " + dp.reason : "")); }
-      if (useMods && num(dot.value, 0)) { total += num(dot.value, 0); usedOneTime = true; parts.push((dot.value > 0 ? "+" : "") + dot.value + (dot.reason ? " " + dot.reason : "") + " (one-time)"); }
-      if (fatigued) { total += 1; parts.push("+1 Fatigued"); }
-      total = Math.max(0, total);
-      if (awardsAsked.indexOf("SurgeonsDecoration") >= 0) {
-        if (total <= 1) throw new Error("The Surgeons\u2019 Decoration can't lower a Difficulty of " + total + " (minimum 1).");
-        var sd = Math.max(1, total - 2); parts.push("-" + (total - sd) + " Surgeons\u2019 Decoration"); total = sd;   // p.175
-      }
+      var surgeons = awardsAsked.indexOf("SurgeonsDecoration") >= 0;
+      var dif = Ops.taskDifficulty({ base: R.clamp(num(cmd.difficulty, 1), 0, 5), persistent: S.lib.DiffPersistent, oneTime: S.lib.DiffOneTime,
+        useMods: cmd.useMods !== false, fatigued: fatigued, surgeons: surgeons });
+      if (surgeons && !dif.surgeonsApplied) throw new Error("The Surgeons\u2019 Decoration can't lower a Difficulty of " + dif.total + " (minimum 1).");
+      var total = dif.total, parts = dif.parts, usedOneTime = dif.oneTimeUsed;
       var n = Math.min(R.MAX_DICE, 2 + bonusDice + buy), rollN = perfect ? n - 1 : n;
       var shipRolls = sh && !sh.rerouted ? 1 : 0;   // a Reserve Power reroute makes the ship's die a 1 without rolling
       // Pay for the bought dice before rolling, as a change to the pools (see the STA 2E add-on's api/poolAdd).
@@ -2107,18 +2400,8 @@ input.join { font-family: monospace; font-size: 11px; color: var(--cyan); }
     delete X.open[cid];
     var bank = res.rollLeft > 0 ? A.addPools(res.rollLeft, 0) : Promise.resolve(null);
     return bank.then(function (pool) {
-      var rows = [], jobs = [];
-      if (res.spentLog.length) rows.push("Spent: " + esc(res.spentLog.join(", ")));
       res.banked = pool ? num(pool.dMomentum, 0) : 0; res.lost = Math.max(0, res.rollLeft - res.banked);
-      if (res.rollLeft > 0) {
-        rows.push(res.banked + " Momentum saved to the group pool" + (res.lost ? " (" + res.lost + " lost: pool is full at " + R.MOMENTUM_CAP + ")" : "") + ".");
-      }
-      if (res.bonusLeft > 0) rows.push(res.bonusLeft + " bonus Momentum unspent (can't be saved).");
-      var avoided = res.comps.filter(function (c) { return c === "bought"; }).length, ignored = res.comps.filter(function (c) { return c === "ignored"; }).length;
-      var stand = res.comps.length - avoided - ignored;
-      if (avoided) rows.push(avoided + " complication" + (avoided > 1 ? "s" : "") + " avoided (+" + avoided * R.COMPLICATION_BUYOFF + " Threat).");
-      if (ignored) rows.push(ignored + " complication ignored (Legion of Honor).");
-      if (stand) rows.push(stand + " complication" + (stand > 1 ? "s" : "") + " for the GM to apply.");
+      var rows = Ops.outcomeRows({ spentLog: res.spentLog, rollLeft: res.rollLeft, banked: res.banked, bonusLeft: res.bonusLeft, comps: res.comps }, esc), jobs = [];
       if (why) rows.push('<font size="-1">(' + esc(why) + ")</font>");
       if (rows.length) jobs.push(A.chat(A.card(res.name + ": outcome", "remote roll", rows, "#56d0e0")));
       jobs.push(saveOpen());
@@ -2175,10 +2458,7 @@ input.join { font-family: monospace; font-size: 11px; color: var(--cyan); }
       if (!resultAwardOptions(res, t).some(function (o) { return o.key === akey && o.how === how; })) throw new Error("That award can't be used on this roll.");
       return useAward(t, akey).then(function () {
         if (!X.open[cid] || X.open[cid].id !== res.id) throw new Error("That roll is already finished.");
-        res.awardResult = res.awardResult || {}; res.awardResult[akey] = true;
-        var what;
-        if (how === "ignore") { res.comps[res.comps.indexOf("open")] = "ignored"; what = "ignores a complication"; }
-        else { res.awardBonus = num(res.awardBonus, 0) + 2; res.bonusLeft += 2; what = "gains 2 bonus Momentum"; }
+        var what = Ops.applyResultAward(res, akey, how);
         logLine(connName(cid) + ": " + res.name + " used the " + awardNamed(t, akey));
         return done([awardNamed(t, akey), esc(res.name + " " + what + ".")], "#f2c94c");
       });
@@ -2291,37 +2571,12 @@ input.join { font-family: monospace; font-size: 11px; color: var(--cyan); }
       var hids = Object.keys(S.lib.Hits || {}).filter(function (k) { var h = S.lib.Hits[k]; return h && h.tokenId === t0.id && h.injuryId === injId; });
       var inj = p && (p.Injuries || []).filter(function (i) { return i.id === injId; })[0];
       if (!inj || !hids.length) throw new Error("That hit has already been answered.");
-      var ch = {}, msg, title = t.name + ": Avoid Injury";
-      if (choice === "accept") {
-        ch.Injuries = p.Injuries.map(function (i) { return i.id === injId ? Object.assign({}, i, { pending: 0 }) : i; });
-        ch.Defeated = 1;
-        title = t.name + " takes the Injury";
-        msg = t.name + " accepts a " + (inj.kind === "deadly" ? "Deadly" : "Stun") + " Injury, severity " + inj.severity + ", and is Defeated.";
-      } else {
-        var rest = p.Injuries.filter(function (i) { return i.id !== injId; });
-        ch.Injuries = rest;
-        // A hit still waiting never Defeated them; an accepted one goes back to how things were (p.292).
-        if (!inj.pending) { if (!rest.length) ch.Defeated = 0; else if (inj.prevDefeated !== undefined) ch.Defeated = inj.prevDefeated ? 1 : 0; }
-        var award = choice === "karagite" ? "KaragiteOrderOfHeroism" : choice === "gallantry" ? "DecorationOfGallantry" : "";
-        if (award) {
-          if (awardLeft(t, award) < 1) throw new Error(awardNamed(t, award) + " has already been used this mission.");
-          ch.AwardUses = R.useAwardUses(p.AwardUses, S.lib.Mission, award);
-        }
-        if (choice === "karagite") msg = t.name + " avoids the injury for free (" + awardNamed(t, award) + ").";
-        else {
-          var sev = choice === "gallantry" ? Math.ceil(num(inj.severity, 1) / 2) : num(inj.severity, 1);
-          var av = R.canAvoidInjury(p, sev);
-          if (!av.ok || av.threat) throw new Error(av.reason || "This Injury can't be avoided with Stress.");
-          var st = R.sufferStress(p.Stress, sev, R.stressMax(p));
-          ch.Stress = st.stress;
-          msg = t.name + " avoids the injury by taking " + st.taken + " Stress (" + st.stress + "/" + R.stressMax(p) + ")" + (st.complication ? " and suffers a complication (Stress track full)." : ".") +
-            (choice === "gallantry" ? " " + awardNamed(t, award) + ": Severity " + inj.severity + " halved to " + sev + "." : "");
-        }
-      }
-      return A.saveToken(t, ch).then(function () { return A.api("hits", { remove: hids }); }).then(function (r) {
+      // The same operation as the STA 2E window's hit card: token changes and message.
+      var ans = Ops.answerHit(t.name, p, injId, choice === "avoid" ? "stress" : choice, S.lib.Mission);
+      return A.saveToken(t, ans.ch).then(function () { return A.api("hits", { remove: hids }); }).then(function (r) {
         if (r && r.Hits) S.lib.Hits = r.Hits;
-        logLine(connName(cid) + ": " + msg);
-        return A.chat(A.card(title, inj.name, [esc(msg)], choice === "accept" ? "#b3261e" : "#4cc38a"));
+        logLine(connName(cid) + ": " + ans.msg);
+        return A.chat(A.card(ans.title, inj.name, [esc(ans.msg)], ans.accepted ? "#b3261e" : "#4cc38a"));
       }).then(function () { return { choice: choice, stress: A.tok(t.id) ? A.tok(t.id).p.Stress : null }; });
     });
   }
