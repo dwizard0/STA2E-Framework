@@ -88,7 +88,7 @@ Most checks return what they saw. Run in the order of `all.sh`, they should show
 | `t11-gm`, `t11-pl`, `t11-gm2` | A hidden extended item stays with the GM in `api/libGet` and `api/extendedPatch`; players can't create or remove items; a double-click on Create makes one task |
 | `t15-gm` | The turn tracker: round 1 lists the characters on the map; Jalik Trennet's turn ends his Evasive Action but keeps the calibrated weapons; Next round clears the turns |
 | `t16-gm` | A challenge made on the Extended tab is stored with its key tasks (`done` false, booleans), a time limit of 3 rounds and 2 a task. Test B's success asks for the key task, offers Faster and no Additional Progress; after Faster and Done, "Seal the doors" is done and 1 round is used. |
-| `t16-pl` | Aleek-Om (as the player) sees the challenge, fails it with a complication (3 rounds), cuts his losses for 2 Threat (2 rounds), and Done records 3 of 3 rounds used through the player's `api/extendedPatch`: out of time. |
+| `t16-pl` | Aleek-Om (as the player) sees the challenge, fails it at Difficulty 3 with a complication (3 rounds), cuts his losses for 2 Threat (2 rounds), and Done records 3 of 3 rounds used through the player's `api/extendedPatch`: out of time. |
 | `t16-gm2` | The card shows Out of time; the GM ticks "Divert power", which completes the challenge, then deletes it. |
 | `t14-gm` | Test A as a Notable NPC: 3 Personal Threat by default, a bought die paid from it (the pool stays 6), allied it buys with Momentum, and End scene fills it again |
 | `t13-gm` | `api/ctx` marks the token on the GM layer (Romulan Uhlan) as not seen by players, and the others as seen |
