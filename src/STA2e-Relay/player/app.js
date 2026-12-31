@@ -394,6 +394,13 @@
       h("b", null, String(r.difficulty)),
       h("button", { class: "btn", onclick: function () { r.difficulty = Math.min(5, r.difficulty + 1); render(); } }, "+"));
     card.appendChild(h("div", { class: "row" }, h("span", { class: "lbl" }, "Difficulty (from the GM)"), h("span", { class: "grow" }), diff));
+    // An opposed roll set this character's Difficulty (Remote 0.9.0): it's used unless unticked.
+    var opp = snap.opposed;
+    if (opp && (!opp.forId || opp.forId === c.id)) {
+      if (r.useOpposed === undefined) r.useOpposed = true;
+      card.appendChild(h("label", { class: "check" }, h("input", { type: "checkbox", checked: r.useOpposed, onchange: function (e) { r.useOpposed = e.target.checked; render(); } }),
+        "Opposed Difficulty " + opp.value + " from " + (opp.fromName || "an opposed roll") + " (instead of the number above)"));
+    }
     var xs = snap.extended || [];
     if (r.extendedId && !xs.some(function (x) { return x.id === r.extendedId; })) r.extendedId = "";
     if (xs.length) {
@@ -465,10 +472,10 @@
     card.appendChild(h("button", { class: "btn primary big", disabled: !ready || busy || !S.gmOnline ? true : null, onclick: function () {
       send({ type: "roll", tokenId: c.id, attr: r.attr, dept: r.dept, focus: r.focus, difficulty: r.difficulty, buy: r.buy,
         pay: r.pay, perfect: r.perfect, useMods: r.useMods, label: r.label,
-        compRange: r.compRange, bonusDice: r.bonusDice, bonusMomentum: r.bonusMomentum, extendedId: r.extendedId || "",
+        compRange: r.compRange, bonusDice: r.bonusDice, bonusMomentum: r.bonusMomentum, extendedId: r.extendedId || "", useOpposed: r.useOpposed !== false,
         awards: rollAwardChoices(c, r).filter(function (x) { return S.rollAwards[x.key]; }).map(function (x) { return x.key; }),
         ship: r.ship && snap.ship ? { id: snap.ship.id, system: r.shipSystem, dept: r.shipDept || r.dept } : null });
-      r.perfect = false; r.buy = 0; r.label = ""; r.bonusDice = 0; r.bonusMomentum = 0; r.compRange = 1; r.extendedId = ""; S.rollAwards = {};
+      r.perfect = false; r.buy = 0; r.label = ""; r.bonusDice = 0; r.bonusMomentum = 0; r.compRange = 1; r.extendedId = ""; r.useOpposed = undefined; S.rollAwards = {};
     } }, busy ? "Rolling… waiting for the GM's MapTool" : !S.gmOnline ? "The GM's MapTool isn't connected" :
       ready ? "Roll " + (2 + r.bonusDice + r.buy) + "d20" + (r.ship && snap.ship ? " + ship" : "") + " · TN " + tn +
         (r.focus ? " · crit 1–" + (S.rollAwards.StarCross ? 2 : 1) * c.depts[r.dept] : "") : "Pick an attribute and a department"));
@@ -552,6 +559,7 @@
     card.appendChild(h("div", { class: "dice" }, x.dice.map(function (d, i) {
       return dieEl(d, S.pick[i] ? " pick" : "", canPick ? function () { S.pick[i] = !S.pick[i]; render(); } : null);
     })));
+    if (x.assistsUsed && x.assistsUsed.length) card.appendChild(h("div", { class: "sub" }, "Assisted by " + x.assistsUsed.join(", ")));
     if (x.ship) card.appendChild(h("div", { class: "shiproll" },
       h("span", { class: "sub" }, x.ship.name + (x.ship.rerouted ? " (Reserve Power)" : "") + (x.ship.counted ? "" : ": doesn't count, the leader scored no successes")),
       h("div", { class: "dice" }, x.ship.dice.map(function (d) { return dieEl(d, " ship"); }))));

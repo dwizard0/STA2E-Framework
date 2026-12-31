@@ -1588,6 +1588,12 @@ hr.sep { border: none; border-top: 1px solid var(--line); margin: 10px 0; }
     });
   };
 
+  // An opposed Difficulty applies to this token's next task: not to whoever set it, and only to the one it was set
+  // against, if any (shared with the remote add-on's runners).
+  A.opposedFor = function (opp, tokenId) {
+    return !!opp && opp.value !== undefined && opp.fromId !== tokenId && (!opp.forId || opp.forId === tokenId);
+  };
+
   // Hits waiting for the target's choice: avoid the Injury or accept it (api/hits). add: {hitId: hit}, remove: [hitId].
   A.changeHits = function (add, remove) {
     return A.api("hits", { add: add || {}, remove: remove || [] }).then(function (res) {
@@ -2617,9 +2623,6 @@ hr.sep { border: none; border-top: 1px solid var(--line); margin: 10px 0; }
   A.opposedEntry = function (res, t) {
     return { value: res.ev.successes, fromId: t.id, fromName: t.name, action: res.action ? res.action.name : "", at: Date.now(),
       forId: res.opposeFor ? res.opposeFor.id : "", forName: res.opposeFor ? res.opposeFor.name : "" };
-  };
-  A.opposedFor = function (opp, tokenId) {
-    return !!opp && opp.value !== undefined && opp.fromId !== tokenId && (!opp.forId || opp.forId === tokenId);
   };
 
   /* ---------------- effects ---------------- */

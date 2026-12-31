@@ -12,5 +12,7 @@ Needs the **Star Trek Adventures 2E** add-on (net.wizardsgate.sta2e) in the same
 - MapTool's **Enable External Macro Access** preference must be on (the add-on uses REST.post to reach the server).
 - The server's GM key and the players' links are kept in the campaign, so the remote link works from any computer that opens it. MapTool sends that data to every client, so a player could read them from chat. **New GM key** (on the server card) and **New link** (on each connection) replace them; the old ones stop working at once. Both need relay version 2.
 - Players see their characters' awards and can use them, and answer a hit (avoid or accept) themselves. This needs relay version 3.
+- The **Actions** tab lists the bridge and personal actions. Actions without a roll work on the active ship (Evasive Action, Attack Pattern, Reroute Power, shields and weapons, and so on). Rolled actions open the Roll card.
+- Players can roll toward an **extended task**: Done marks its track. An **opposed Difficulty** set against their character, and **assists** banked for it from other windows, are used like in the STA 2E window.
 - **List this game in the lobby** (on the server card) lets players pick their connection at the relay's address, with its PIN or by asking you. It's off until you tick it. **Players can ask to join** turns join requests off. Both need relay version 4.
 - Needs the STA 2E add-on 1.9.0 or newer; the window warns if it's older.

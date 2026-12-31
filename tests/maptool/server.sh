@@ -8,7 +8,8 @@ case "$1" in
 start)
   need_maptool || exit 1
   mkdir -p "$H"
-  rm -f "$H"/campaign.cmpgn* "$H/start.cmpgn"
+  # The old log goes first: the wait below looks for "listening on port" in it.
+  rm -f "$H"/campaign.cmpgn* "$H/start.cmpgn" "$H/out.txt"
   CAMP=""
   if [ -n "$STA_CAMPAIGN" ]; then
     cp "$STA_CAMPAIGN" "$H/start.cmpgn" || exit 1

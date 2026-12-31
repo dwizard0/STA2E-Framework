@@ -1169,6 +1169,48 @@ const VERSION = JSON.parse(fs.readFileSync(path.join(ROOT, "src/STA2e/library.js
     M.tokens.pc1.props.Awards = "[]"; M.tokens.pc1.props.AwardUses = "{}"; M.lib.Hits = {};
     await A.loadAll();
 
+    // 0.9.0: the actions list, non-roll actions, the ship on the snapshot, extended tasks, opposed Difficulty, banked assists
+    const cat = A.remoteCatalog();
+    ok(cat.actions.length > 50 && cat.groups.indexOf("Helm") >= 0 && cat.momentumSpends.length && /^\d/.test(cat.version) && JSON.stringify(cat).length < 200000,
+      "the actions list: " + cat.actions.length + " actions, " + JSON.stringify(cat).length + " bytes, version " + cat.version);
+    M.lib.ActiveShip = { id: "ship1", map: "Space" }; M.tokens.ship1.props.Effects = "[]"; M.tokens.ship1.props.ReservePower = 1; M.tokens.ship1.props.WeaponsArmed = 0;
+    await A.loadAll();
+    await A.remoteRunners.action("c1", { tokenId: "pc1", actionId: "helm_evasive" });
+    ok(JSON.parse(M.tokens.ship1.props.Effects).some(e => e.key === "evasive"), "Evasive Action from the Actions tab goes on the active ship");
+    err = ""; try { await A.remoteRunners.action("c1", { tokenId: "pc1", actionId: "tac_defensive" }); } catch (e) { err = e.message; }
+    ok(/while Evasive Action is active/.test(err), "...and Defensive Fire is refused while it lasts");
+    await A.remoteRunners.action("c1", { tokenId: "pc1", actionId: "tac_prepare", option: "arm" });
+    await A.remoteRunners.action("c1", { tokenId: "pc1", actionId: "ops_reroute", system: "Sensors" });
+    ok(Number(M.tokens.ship1.props.WeaponsArmed) === 1 && M.tokens.ship1.props.ReroutedSystem === "Sensors" && Number(M.tokens.ship1.props.ReservePower) === 0, "arming weapons and rerouting Reserve Power from the Actions tab");
+    const ss = A.remoteSnapshot("c1").ship;
+    ok(ss.effects.some(e => e.key === "evasive") && ss.weaponsArmed === 1 && ss.reservePower === 0 && ss.rerouted === "Sensors" && typeof ss.shieldsMax === "number", "the snapshot's ship carries effects, weapons, Reserve Power and shields");
+    err = ""; try { await A.remoteRunners.action("c1", { tokenId: "pc1", actionId: "sen_sweep" }); } catch (e) { err = e.message; }
+    const ann = await A.remoteRunners.action("c1", { tokenId: "pc1", actionId: "cmd_assist", announce: true });
+    ok(/from the Roll card/.test(err) && ann.action && /will roll Assist/.test(M.log[M.log.length - 1].html), "rolled actions are rolled from the Roll card; an assist can be announced");
+    M.tokens.ship1.props.Effects = "[]"; M.tokens.ship1.props.ReroutedSystem = ""; M.tokens.ship1.props.ReservePower = 1;
+    M.lib.Extended = { list: [{ id: "rx", kind: "task", name: "Remote repairs", track: 8, progress: 1, difficulty: 2, resistance: 1, breakthroughs: false, log: [] },
+      { id: "rh", kind: "task", name: "Hidden", track: 8, progress: 0, difficulty: 2, resistance: 0, hidden: true, log: [] }] };
+    M.lib.Momentum = 4; await A.loadAll();
+    ok(A.remoteSnapshot("c1").extended.map(x => x.id).join() === "rx", "the snapshot lists the extended tasks players can see");
+    window.MockDice = [1, 2];
+    const xr = await A.remoteRunners.roll("c1", { tokenId: "pc1", attr: "Control", dept: "Engineering", difficulty: 2, extendedId: "rx" });
+    ok(xr.extended && xr.extended.impact === 3 && xr.spends.some(s => s.key === "progress"), "a roll toward it shows its Impact (Engineering 4 - Resistance 1) and offers Additional Progress");
+    const xp = await A.remoteRunners.rollAction("c1", { rollId: xr.rollId, action: "spend", key: "progress" });
+    ok(xp.extended.impact === 4, "Additional Progress: +1 Impact");
+    const xf = await A.remoteRunners.rollAction("c1", { rollId: xr.rollId, action: "finish" });
+    ok(M.lib.Extended.list[0].progress === 5 && xf.extended.result && xf.extended.result.marked === 4, "Done marks 4 spaces (1 → 5)");
+    err = ""; try { await A.remoteRunners.roll("c1", { tokenId: "pc1", attr: "Control", dept: "Engineering", difficulty: 2, extendedId: "rh" }); } catch (e) { err = e.message; }
+    ok(/finished or gone/.test(err), "a hidden extended task can't be rolled toward");
+    M.lib.Extended = { list: [] };
+    M.lib.Opposed = { value: 3, fromName: "Kor", fromId: "npc1" };
+    M.lib.Assists = { pc1: [{ id: "as1", fromId: "pc2", fromName: "Dr. Yilil", tn: 10, critMax: 1, dice: [1], at: 1 }] };
+    await A.loadAll();
+    ok(A.remoteSnapshot("c1").opposed && A.remoteSnapshot("c1").opposed.value === 3, "the snapshot shows the opposed Difficulty waiting");
+    window.MockDice = [3, 4];
+    const orr = await A.remoteRunners.roll("c1", { tokenId: "pc1", attr: "Control", dept: "Engineering", difficulty: 1 });
+    ok(orr.difficulty === 3 && /Opposed 3 \(Kor\)/.test(orr.diffParts.join()) && !(M.lib.Opposed && M.lib.Opposed.value !== undefined), "an opposed Difficulty is this roll's Difficulty, then cleared");
+    ok(orr.assistsUsed.join() === "Dr. Yilil" && orr.successes === 4 && !((M.lib.Assists || {}).pc1 || []).length, "a banked assist joins the roll (2 + 2 from the assist's 1) and is used up");
+    await A.remoteRunners.rollAction("c1", { rollId: orr.rollId, action: "finish" });
     // 0.8.2: awards that always apply (Exploration Guide p.17) have nothing to use
     M.tokens.pc1.props.Awards = JSON.stringify([held("RigelCup")]); await A.loadAll();
     const rc = A.remoteSnapshot("c1").characters[0].awards[0];
@@ -1326,8 +1368,16 @@ const VERSION = JSON.parse(fs.readFileSync(path.join(ROOT, "src/STA2e/library.js
       okp(await waitFor(() => gm(() => (JSON.parse(MockBackend.tokens.pc1.props.AwardUses).used || {}).GrankiteOrderOfTactics === 1)), "Use on the sheet ticks off the Grankite Order");
       const uses = await gm(() => JSON.parse(MockBackend.tokens.pc1.props.AwardUses));
       okp(uses.mission === 7 && uses.used.StarCross === 1 && uses.used.LegionOfHonor === 1 && uses.used.KaragiteOrderOfHeroism === 1, "all four uses recorded for mission 7");
-      // 0.8.1: no Actions tab without the actions list; the price follows the GM's house rule
-      okp(!(await p3.evaluate(() => [...document.querySelectorAll("nav button")].some(b => /^Actions$/.test(b.textContent.trim())))), "no Actions tab while the remote add-on doesn't send the actions list");
+      // 0.9.0: the actions list reaches the page, and the Actions tab posts a ship effect; the price follows the GM's house rule
+      okp(await waitFor(() => p3.evaluate(() => [...document.querySelectorAll("nav button")].some(b => /^Actions$/.test(b.textContent.trim())))), "the Actions tab appears once the remote add-on sends the actions list");
+      await gm(() => { MockBackend.lib.ActiveShip = { id: "ship1", map: "Space" }; MockBackend.tokens.ship1.props.Effects = "[]"; App.X.lastSnapAt = 0; });
+      await p3.click("nav button:has-text('Actions')");
+      await p3.click("nav.tabs.wrap button:has-text('Helm')");
+      await waitFor(async () => /Evasive Action/.test(await text()));
+      await p3.click("section.card.action:has-text('Evasive Action') >> nth=0 >> button:has-text('Use')");
+      okp(await waitFor(() => gm(() => /evasive/.test(MockBackend.tokens.ship1.props.Effects || ""))), "Use on Evasive Action puts it on the active ship");
+      await gm(() => { MockBackend.tokens.ship1.props.Effects = "[]"; App.X.lastSnapAt = 0; });
+      await p3.click("nav button:has-text('Roll & sheet')");
       await gm(() => { MockBackend.lib.Settings = { freeDiceCheap: true }; MockBackend.lib.Momentum = 2; App.X.lastSnapAt = 0; });
       await waitFor(() => p3.evaluate(() => !!(window.STAPlayer.S.snap && window.STAPlayer.S.snap.settings && window.STAPlayer.S.snap.settings.freeDiceCheap)));
       await p3.click(".grid.attrs .tile:has-text('Control')");

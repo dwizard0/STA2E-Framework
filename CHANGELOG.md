@@ -1,8 +1,8 @@
 # Changelog
 
-## Core 1.10.0 / Remote 0.8.2
+## Core 1.10.0 / Remote 0.9.0
 
-Reputation rolls at the end of a mission, Reputation for social tasks, rules the window didn't handle yet, and the Exploration Guide's awards.
+Reputation rolls at the end of a mission, Reputation for social tasks, rules the window didn't handle yet, the Exploration Guide's awards, and remote players' Actions tab and extended tasks.
 
 ### Reputation (Core Rulebook pp.169-175)
 - **Mission end: Reputation rolls** on the GM tab. Pick a main character, tick the mission's positive and negative influences (paraphrased from p.171, plus counters for your own questions), and roll: target number 7 + Reputation, Difficulty = negative influences, one d20 per positive influence with no limit, 2 successes at or under Reputation. Reprimands left over widen the complication range, from 20 up to 15-20 (p.172).
@@ -26,8 +26,16 @@ Reputation rolls at the end of a mission, Reputation for social tasks, rules the
 - **Carrington Award:** +1 Impact on Medicine tasks toward an extended task.
 - The Carrington Award and the Rigel Cup always apply, so they show "Always applies" and have no Use button, in the window and on the player page.
 
-### Remote add-on (0.8.2) and player page
-- Remote players get the same Daystrom Award offer on their results, and awards that always apply can't be "used". Update the player page with the relay: it shows them as "Always applies".
+### Remote add-on (0.9.0) and player page
+- **The Actions tab works.** The Remote window sends the actions list to the relay, and the player page fetches it once per version.
+  - Bridge actions without a roll act on the active ship: Attack Pattern (with Attack Run), Evasive Action, Defensive Fire (not both), Modulate Shields, Calibrate Weapons and Sensors, Targeting Solution, Reroute Power, and raising or lowering shields and arming weapons.
+  - Other actions post to chat. Assist and opposed rolls can be announced; they're still rolled in MapTool.
+  - The snapshot's ship now carries its effects, Reserve Power, shields and weapons.
+- **Extended tasks:** players pick one on the Roll card. A success shows its Impact (department or the ship's, minus Resistance) and offers Additional Progress for 2 Momentum. Done marks the track, with breakthroughs, as the window does. Hidden tasks and consequences aren't offered.
+- **An opposed Difficulty** set against a remote player's character is shown on the Roll card and used as the roll's Difficulty, then cleared, as in the window.
+- **Banked assists** from other players' windows join a remote player's roll and are used up. The result says who assisted.
+- Remote players get the Daystrom Award offer on their results, and awards that always apply can't be "used".
+- **Update the player page with the relay:** it shows the opposed Difficulty and the assists, and shows awards that always apply as "Always applies".
 
 ## Core 1.9.1 / Remote 0.8.1 / Relay 4
 
