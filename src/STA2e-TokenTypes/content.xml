@@ -249,6 +249,22 @@
               <displayName>Award uses this mission</displayName>
             </net.rptools.maptool.model.TokenProperty>
             <net.rptools.maptool.model.TokenProperty>
+              <name>TalentInfo</name>
+              <highPriority>false</highPriority>
+              <ownerOnly>false</ownerOnly>
+              <gmOnly>false</gmOnly>
+              <defaultValue>{}</defaultValue>
+              <displayName>Talent text (from the builder)</displayName>
+            </net.rptools.maptool.model.TokenProperty>
+            <net.rptools.maptool.model.TokenProperty>
+              <name>TraitInfo</name>
+              <highPriority>false</highPriority>
+              <ownerOnly>false</ownerOnly>
+              <gmOnly>false</gmOnly>
+              <defaultValue>{}</defaultValue>
+              <displayName>Trait text (from the builder)</displayName>
+            </net.rptools.maptool.model.TokenProperty>
+            <net.rptools.maptool.model.TokenProperty>
               <name>Status</name>
               <highPriority>true</highPriority>
               <ownerOnly>false</ownerOnly>
@@ -532,6 +548,22 @@
               <highPriority>false</highPriority>
               <ownerOnly>false</ownerOnly>
               <gmOnly>false</gmOnly>
+            </net.rptools.maptool.model.TokenProperty>
+            <net.rptools.maptool.model.TokenProperty>
+              <name>TalentInfo</name>
+              <highPriority>false</highPriority>
+              <ownerOnly>false</ownerOnly>
+              <gmOnly>false</gmOnly>
+              <defaultValue>{}</defaultValue>
+              <displayName>Talent text (from the builder)</displayName>
+            </net.rptools.maptool.model.TokenProperty>
+            <net.rptools.maptool.model.TokenProperty>
+              <name>TraitInfo</name>
+              <highPriority>false</highPriority>
+              <ownerOnly>false</ownerOnly>
+              <gmOnly>false</gmOnly>
+              <defaultValue>{}</defaultValue>
+              <displayName>Trait text (from the builder)</displayName>
             </net.rptools.maptool.model.TokenProperty>
             <net.rptools.maptool.model.TokenProperty>
               <name>Status</name>

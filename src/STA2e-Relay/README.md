@@ -32,3 +32,8 @@ runs them in MapTool, and posts back the results and a snapshot of each player's
 - 1: the original relay.
 - 2: adds `gm.rotateKey` and `gm.newLink` (STA2e Remote 0.7.0).
 - 3: accepts the `award` and `hit` player commands (STA2e Remote 0.8.0): using an award, and answering a hit.
+- 4: the GM's lobby settings (`gm.setLobby`, STA2e Remote 0.8.1). A game is listed in the lobby only once the GM ticks "List this game in the lobby"; the list shows connections' names but not their characters; the GM can turn join requests off, and at most two can wait from one network address.
+
+## The lobby
+
+Opening the relay's address shows the player page's lobby: the games whose GM is online and has listed them, with their connections. A player picks theirs and enters its PIN, or asks the GM to let them in. Games aren't listed unless the GM ticks **List this game in the lobby** in the Remote window; players can always join from their link.

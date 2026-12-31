@@ -182,6 +182,7 @@ hr.sep { border: none; border-top: 1px solid var(--line); margin: 10px 0; }
 .btn.small.on { outline: 2px solid var(--orange); }
 .pre { white-space: pre-wrap; }
 .chip.info { border-color: var(--blue); }
+.chip.ok { border-color: var(--green); color: #bff0d6; }
 .chip .chiplink { background: none; border: 0; color: inherit; font: inherit; padding: 0; cursor: pointer; text-decoration: underline dotted; }
 .awardrow { flex-wrap: nowrap; }
 .awardrow > * { flex: none; }
@@ -957,7 +958,7 @@ hr.sep { border: none; border-top: 1px solid var(--line); margin: 10px 0; }
     { name: "Reduce Time", cost: "2", tags: "", desc: "Halve the time the task takes. Not in action scenes." },
     { name: "Swift Action", cost: "2", tags: "", desc: "Take an additional major action at +1 Difficulty." },
     { name: "Extra Minor Action", cost: "1", tags: "", desc: "Take one additional minor action (each minor action once per turn)." },
-    { name: "Recover Stress", cost: "2", tags: "Repeatable", desc: "Remove 1 Stress from yourself or an ally who can hear you (max 3 per task)." },
+    { name: "Recover Stress", cost: "2", tags: "Repeatable", desc: "Remove 1 Stress from yourself or an ally who can hear you (at most 3 per character from one task)." },
     { name: "Added Severity", cost: "2 (1 Intense)", tags: "Repeatable", desc: "+1 Injury severity, max +2." },
     { name: "Disarm", cost: "1-2", tags: "", desc: "Target drops one weapon (2 for two-handed)." },
     { name: "Added Damage", cost: "2 (1 Intense/Depleting)", tags: "Repeatable", desc: "+1 starship damage." },
@@ -1040,7 +1041,7 @@ hr.sep { border: none; border-top: 1px solid var(--line); margin: 10px 0; }
   A.NS = "net.wizardsgate.sta2e";
   A.CHAR_TYPE = "STA2e Character";
   A.SHIP_TYPE = "STA2e Ship";
-  A.VERSION = "1.9.0";
+  A.VERSION = "1.9.1";
 
   A.CHAR_PROPS = R.ATTRIBUTES.concat(R.DEPARTMENTS, ["Kind", "Species", "Rank", "Role", "Focuses", "Values", "Talents",
     "Stress", "StressBonus", "Determination", "Injuries", "Defeated", "FatiguedAttribute", "Protection", "Weapons", "Traits", "Notes",
@@ -1174,15 +1175,16 @@ hr.sep { border: none; border-top: 1px solid var(--line); margin: 10px 0; }
   // Whose sheet a player may open on the Character and Ship tabs: their own, the other player characters and the
   // players' ship, and NPCs only when the GM allows it. (A player's window still reads an NPC's numbers to work out
   // an attack on it; this keeps the sheet itself out of view.)
-  // Awards (Core Rulebook pp.173-175): uses left this mission, and using one. useAward re-reads the token,
-  // so two windows can't both use the last one; it resolves false (with a message) if none is left.
+  // Awards (Core Rulebook pp.173-175): uses left this mission, and using one. useAward re-reads the token and the
+  // pools (so the mission number is current after Start Mission) just before saving, which makes it unlikely that
+  // two windows both take the last use; it resolves false (with a message) if none is left.
   A.awardLeft = function (t, key) { return t && !t.isShip ? R.awardLeft(t.p.Awards, t.p.AwardUses, S.lib.Mission, key) : 0; };
   A.awardNamed = function (t, key) {
     var a = t && !t.isShip ? t.p.Awards.filter(function (x) { return (x.key || x.name) === key; })[0] : null;
     return a ? a.name : (R.awardByKey(key) || {}).name || key;
   };
   A.useAward = function (t, key, also) {
-    return A.refreshTokens([t]).then(function () {
+    return Promise.all([A.refreshTokens([t]), A.refreshPools()]).then(function () {
       if (A.awardLeft(t, key) < 1) { A.toast(A.awardNamed(t, key) + " has already been used this mission."); return false; }
       var ch = Object.assign({ AwardUses: R.useAwardUses(t.p.AwardUses, S.lib.Mission, key) }, also || {});
       return A.saveToken(t, ch).then(function () { return true; });
@@ -1299,10 +1301,6 @@ hr.sep { border: none; border-top: 1px solid var(--line); margin: 10px 0; }
     return A.api("libSet", { values: out }).then(checkRefused);
   };
 
-  A.saveExtended = function (list) {
-    S.lib.Extended = list;
-    return A.api("libSet", { values: { Extended: { list: list } } }).then(checkRefused);
-  };
 
   // Bank or use assists as a change, so assists banked by two players at once are both kept (api/assists).
   // add: {tokenId: [entries]}, remove: {tokenId: [assist ids]}.
@@ -1323,6 +1321,22 @@ hr.sep { border: none; border-top: 1px solid var(--line); margin: 10px 0; }
     });
   };
 
+  // Create or remove one extended task or consequence (GM), without rewriting the others (api/extendedPatch).
+  A.createExtended = function (x) {
+    return A.api("extendedPatch", { create: x }).then(function (res) {
+      checkRefused(res);
+      if (!res || !num(res.ok, 0)) throw new Error("MapTool didn't save the new extended task.");
+      if (Array.isArray(res.list)) S.lib.Extended = res.list;
+      return res;
+    });
+  };
+  A.removeExtended = function (id) {
+    return A.api("extendedPatch", { id: id, remove: 1 }).then(function (res) {
+      checkRefused(res);
+      if (Array.isArray(res.list)) S.lib.Extended = res.list;
+      return res;
+    });
+  };
   // Change one extended task without rewriting the others (api/extendedPatch).
   A.patchExtended = function (id, patch) {
     return A.api("extendedPatch", { id: id, patch: patch }).then(function (res) {
@@ -1472,7 +1486,7 @@ hr.sep { border: none; border-top: 1px solid var(--line); margin: 10px 0; }
         if (v === null || v === undefined || v === false) return;
         if (k === "class") el.className = v;
         else if (k === "style") el.setAttribute("style", v);
-        else if (k.indexOf("on") === 0 && typeof v === "function") el.addEventListener(k.slice(2), v);
+        else if (k.indexOf("on") === 0 && typeof v === "function") el.addEventListener(k.slice(2), k === "onclick" ? oneClick(el, v) : v);
         else if (k === "value") el.value = v;
         else if (k === "checked") el.checked = !!v;
         else if (k === "text") el.textContent = v;
@@ -1482,6 +1496,20 @@ hr.sep { border: none; border-top: 1px solid var(--line); margin: 10px 0; }
     }
     for (var i = 2; i < arguments.length; i++) append(el, arguments[i]);
     return el;
+  }
+  // A click handler that returns a promise (a save, a roll) blocks further clicks on its button until the promise
+  // settles, so a double-click can't do the job twice.
+  function oneClick(el, fn) {
+    return function () {
+      if (el.staBusy) return undefined;
+      var r = fn.apply(this, arguments);
+      if (r && typeof r.then === "function") {
+        el.staBusy = true;
+        var done = function () { el.staBusy = false; };
+        r.then(done, done);
+      }
+      return r;
+    };
   }
   function append(el, c) {
     if (c === null || c === undefined || c === false) return;
@@ -1647,7 +1675,15 @@ hr.sep { border: none; border-top: 1px solid var(--line); margin: 10px 0; }
         break;
       }
       case "libGet":
-        out = {}; (args.keys || []).forEach(function (k) { out[k] = lib[k] === undefined ? "" : lib[k]; }); break;
+        // As api/libGet.mts: players don't get hidden extended tasks and consequences.
+        out = {}; (args.keys || []).forEach(function (k) {
+          var v = lib[k] === undefined ? "" : lib[k];
+          if (k === "Extended" && !ctxOverride.isGM) {
+            var st = v && typeof v === "object" ? v : {};
+            v = Object.assign({}, st, { list: (Array.isArray(st.list) ? st.list : []).filter(function (x) { return !(x && x.hidden); }) });
+          }
+          out[k] = v;
+        }); break;
       case "libSet": {
         // Like MapTool's data store: once a key holds an object/array, it can't be overwritten with a scalar.
         // Same rule as api/libSet.mts for which keys players may write.
@@ -1696,14 +1732,24 @@ hr.sep { border: none; border-top: 1px solid var(--line); margin: 10px 0; }
         out = { ok: 1, Assists: JSON.parse(JSON.stringify(all)) }; break;
       }
       case "extendedPatch": {
-        // Mirrors api/extendedPatch.mts.
-        var pf = ["progress", "done", "bonusNext", "log"], patch = args.patch || {};
-        var refusedF = ctxOverride.isGM ? [] : Object.keys(patch).filter(function (f) { return pf.indexOf(f) < 0; });
+        // Mirrors api/extendedPatch.mts: players change progress, done, bonusNext and log on items they can see;
+        // the GM can also create and remove items.
+        var gmX = ctxOverride.isGM, pf = ["progress", "done", "bonusNext", "log"], patch = args.patch || {};
+        var creating = !!(args.create && typeof args.create === "object"), removing = Number(args.remove) === 1;
+        var refusedF = gmX ? [] : Object.keys(patch).filter(function (f) { return pf.indexOf(f) < 0; });
+        if (creating && !gmX) refusedF.push("create");
+        if (removing && !gmX) refusedF.push("remove");
         var xl = ((lib.Extended && lib.Extended.list) || []).map(function (x) { return JSON.parse(JSON.stringify(x)); });
-        var hit = xl.filter(function (x) { return x.id === args.id; })[0];
-        var write = !!hit && !refusedF.length;
-        if (write) { Object.assign(hit, JSON.parse(JSON.stringify(patch))); lib.Extended = { list: xl }; }
-        out = { ok: write ? 1 : 0, found: hit ? 1 : 0, refused: refusedF, list: JSON.parse(JSON.stringify((lib.Extended && lib.Extended.list) || [])) }; break;
+        var hit = xl.filter(function (x) { return x.id === args.id && (gmX || !x.hidden); })[0];
+        var found = !!hit || creating, write = found && !refusedF.length;
+        if (write) {
+          if (removing) xl = xl.filter(function (x) { return x !== hit; });
+          else if (hit) Object.assign(hit, JSON.parse(JSON.stringify(patch)));
+          if (creating) xl.push(JSON.parse(JSON.stringify(args.create)));
+          lib.Extended = { list: xl };
+        }
+        var listOut = ((lib.Extended && lib.Extended.list) || []).filter(function (x) { return gmX || !x.hidden; });
+        out = { ok: write ? 1 : 0, found: found ? 1 : 0, refused: refusedF, list: JSON.parse(JSON.stringify(listOut)) }; break;
       }
       case "roll": {
         var forced = root.MockDice || [];
@@ -2188,11 +2234,17 @@ hr.sep { border: none; border-top: 1px solid var(--line); margin: 10px 0; }
   }
 
   /* ---------------- post-roll actions ---------------- */
+  // Re-rolls come first: not after Momentum is spent, a complication is bought off or ignored, an award is used on
+  // the result, or the result is applied (a re-roll that removed a bought-off complication kept the Threat paid).
+  A.canReroll = function (res) {
+    return !!res && !res.spentLog.length && !res.applied && !res.comps.some(function (c) { return c !== "open"; }) &&
+      !Object.keys(res.awardResult || {}).length;
+  };
   A.rerollPicked = A.oneAtATime(function (source) {
     var res = S.r.result, t = roller();
     var idx = Object.keys(res.pick).filter(function (k) { return res.pick[k]; }).map(Number);
     if (!idx.length) return A.toast("Click the dice you want to re-roll first.");
-    if (res.spentLog.length || res.applied) return A.toast("Re-roll before spending Momentum or applying the result.");
+    if (!A.canReroll(res)) return A.toast("Re-roll first, before spending Momentum, buying off or ignoring a complication, using an award, or applying the result.");
     if (source === "determination" && t.p.Determination < 1) return A.toast("No Determination left.");
     return A.rollDice(idx.length).then(function (vals) {
       idx.forEach(function (i, k) { res.dice[i] = num(vals[k], 20); });
@@ -2314,11 +2366,6 @@ hr.sep { border: none; border-top: 1px solid var(--line); margin: 10px 0; }
       return A.saveToken(ship, { Effects: eff });
     });
   }
-  function takeEffect(ship, key) {
-    var e = (ship.p.Effects || []).filter(function (x) { return x.key === key; })[0];
-    if (e) A.saveToken(ship, { Effects: ship.p.Effects.filter(function (x) { return x.key !== key; }) });
-    return e || null;
-  }
   A.pushEffect = pushEffect;
   A.hasEffect = function (ship, key) { return !!ship && (ship.p.Effects || []).some(function (e) { return e.key === key; }); };
 
@@ -2432,11 +2479,13 @@ hr.sep { border: none; border-top: 1px solid var(--line); margin: 10px 0; }
     var q = w.prof.qualities, notes = [];
     var dmg = w.prof.damage + res.extra.damage;
     if (res.atk.salvo && w.raw.kind === "torpedo") { dmg += 1; notes.push("Salvo +1"); }
-    var cal = takeEffect(atkShip, "calibrateWeapons"); if (cal) { dmg += 1; notes.push("Calibrated +1"); }
+    // Effects this attack uses up. They're removed in the attack's own saves, once the damage is saved.
+    var usedAtk = [], usedTgt = [];
+    var cal = A.hasEffect(atkShip, "calibrateWeapons"); if (cal) { usedAtk.push("calibrateWeapons"); dmg += 1; notes.push("Calibrated +1"); }
     var piercing = R.hasQuality(q, "Piercing");
-    var weak = takeEffect(target, "weakness");
-    if (weak) { if (res.atk.weakPierce) { piercing = true; notes.push("Weakness: Piercing"); } else { dmg += 2; notes.push("Weakness +2"); } }
-    var tsol = takeEffect(atkShip, "targetingSolution");
+    var weak = A.hasEffect(target, "weakness");
+    if (weak) { usedTgt.push("weakness"); if (res.atk.weakPierce) { piercing = true; notes.push("Weakness: Piercing"); } else { dmg += 2; notes.push("Weakness +2"); } }
+    var tsol = A.hasEffect(atkShip, "targetingSolution"); if (tsol) usedAtk.push("targetingSolution");
     var extraRes = A.hasEffect(target, "modulate") ? 2 : 0;
     var comps = res.comps.filter(function (c) { return c === "open"; }).length;
     var chosen = (tsol && res.atk.system) ? res.atk.system : "";
@@ -2474,12 +2523,15 @@ hr.sep { border: none; border-top: 1px solid var(--line); margin: 10px 0; }
       }
       // p.227: Dampening drains the target's Reserve Power.
       if (R.hasQuality(q, "Dampening") && target.p.ReservePower) { ch.ReservePower = 0; rows.push("Dampening: " + A.esc(target.name) + " loses its Reserve Power."); }
+      if (usedTgt.length) ch.Effects = (ch.Effects || target.p.Effects || []).filter(function (e) { return usedTgt.indexOf(e.key) < 0; });
       var np = Object.assign({}, target.p, { Breaches: breaches });
       R.SYSTEMS.forEach(function (s) { if (R.systemDestroyed(np, s) && !R.systemDestroyed(target.p, s)) rows.push("<b>" + s + " DESTROYED.</b>"); });
       if (R.criticalDamage(np)) rows.push('<font color="#b3261e"><b>CRITICAL DAMAGE: ' + A.esc(target.name) + " can no longer function.</b></font>");
       return A.saveToken(target, ch).then(function () {
         res.applied = true;
-        return A.chat(A.card(atkShip.name + " fires on " + target.name, w.prof.name, rows, "#b3261e"));
+        var jobs = [A.chat(A.card(atkShip.name + " fires on " + target.name, w.prof.name, rows, "#b3261e"))];
+        if (usedAtk.length) jobs.push(A.saveToken(atkShip, { Effects: (atkShip.p.Effects || []).filter(function (e) { return usedAtk.indexOf(e.key) < 0; }) }));
+        return Promise.all(jobs);
       });
     });
     });
@@ -2914,8 +2966,8 @@ hr.sep { border: none; border-top: 1px solid var(--line); margin: 10px 0; }
     if (res.shutdown) top.appendChild(h("div", { class: "notice bad" }, "Fatigued: " + res.attr + " is shut down, so this task automatically fails."));
     // re-roll
     top.appendChild(h("div", { class: "row", style: "margin-top:10px" },
-      !res.npc && t && !t.isShip && t.p.Kind === "Main" ? h("button", { class: "btn small", disabled: t.p.Determination < 1, onclick: function () { A.rerollPicked("determination"); } }, "Re-roll picked: Moment of Inspiration (1 Determination)") : null,
-      h("button", { class: "btn small", onclick: function () { A.rerollPicked("free"); } }, "Re-roll picked: free (Aim, talent, Targeting Solution)")));
+      !res.npc && t && !t.isShip && t.p.Kind === "Main" ? h("button", { class: "btn small", disabled: t.p.Determination < 1 || !A.canReroll(res), onclick: function () { return A.rerollPicked("determination"); } }, "Re-roll picked: Moment of Inspiration (1 Determination)") : null,
+      h("button", { class: "btn small", disabled: !A.canReroll(res), onclick: function () { return A.rerollPicked("free"); } }, "Re-roll picked: free (Aim, talent, Targeting Solution)")));
     out.push(top);
 
     // opposed info
@@ -3164,8 +3216,17 @@ hr.sep { border: none; border-top: 1px solid var(--line); margin: 10px 0; }
   }
 
   /* ---------- consequences ---------- */
-  function trigger(x, threat) {
-    if (threat > S.lib.Threat) return A.poolShort(function () { return trigger(x, threat); }, "Not enough Threat.");
+  // Works from the current track and pool (re-read first), and runs once per press.
+  var trigger = A.oneAtATime(function (x0, threat) {
+    return A.refreshPools().then(function () {
+      var x = find(x0.id);
+      if (!x) throw new Error("That consequence no longer exists. Press \u27f3 to reload.");
+      if (x.done) { A.toast(x.name + " has already come to pass."); return null; }
+      return fire(x, threat);
+    }).then(A.render).catch(A.fail);
+  });
+  function fire(x, threat) {
+    if (threat > S.lib.Threat) throw new Error("Not enough Threat (" + S.lib.Threat + ").");
     var imp = R.consequenceImpact(x.impact, x.resistance, threat);
     var adv = R.advanceTrack(x.track, x.progress, imp);
     var rows = ["Trouble rises by <b>" + adv.marked + "</b>: " + adv.progress + " / " + x.track + (threat ? " (GM spent " + threat + " Threat)" : "")];
@@ -3173,10 +3234,19 @@ hr.sep { border: none; border-top: 1px solid var(--line); margin: 10px 0; }
       rows.push("<b>Setback " + n + "!</b> " + A.esc((x.notes || [])[n - 1] || "Something gets worse (GM describes)."));
     });
     if (adv.complete) rows.push('<font color="#b3261e"><b>The consequence comes to pass.</b></font>');
-    var jobs = [update(x.id, { progress: adv.progress, done: adv.complete, log: logLine(x, "Triggered: +" + adv.marked) })];
-    if (threat) jobs.push(A.addPools(0, -threat, true));
-    Promise.all(jobs).then(function () { return A.chat(A.card(x.name, "consequence", rows, "#b3261e"), x.hidden ? "gm" : "all"); })
-      .then(A.render).catch(A.fail);
+    // Threat first: if the GM's pool is short now, nothing is marked.
+    var pay = threat ? A.addPools(0, -threat, true) : Promise.resolve();
+    return pay.then(function () { return update(x.id, { progress: adv.progress, done: adv.complete, log: logLine(x, "Triggered: +" + adv.marked) }); })
+      .then(function () { return A.chat(A.card(x.name, "consequence", rows, "#b3261e"), x.hidden ? "gm" : "all"); });
+  }
+  // The GM's progress stepper means "one more / one fewer": apply it to the current track, not the one on screen.
+  function stepProgress(x0, delta) {
+    return A.refreshPools().then(function () {
+      var x = find(x0.id);
+      if (!x) throw new Error("That extended task no longer exists. Press \u27f3 to reload.");
+      var v = R.clamp(num(x.progress, 0) + delta, 0, num(x.track, 1));
+      return update(x.id, { progress: v, done: v >= num(x.track, 1) });
+    }).then(A.render).catch(A.fail);
   }
 
   /* ---------- tab ---------- */
@@ -3219,7 +3289,7 @@ hr.sep { border: none; border-top: 1px solid var(--line); margin: 10px 0; }
       var threat = h("select", null, [0, 1, 2, 3].map(function (n) { return h("option", { value: String(n) }, n ? "+" + n + " (spend " + n + " Threat)" : "+0 Threat"); }));
       card.appendChild(h("div", { class: "row", style: "margin-top:8px" },
         h("span", { class: "small muted" }, isTask ? "Progress" : "Trouble"),
-        A.stepper(num(x.progress, 0), function (v) { update(x.id, { progress: v, done: v >= x.track }).then(A.render).catch(A.fail); }, 0, num(x.track, 1)),
+        A.stepper(num(x.progress, 0), function (v) { return stepProgress(x, v - num(x.progress, 0)); }, 0, num(x.track, 1)),
         isTask ? h("span", { class: "small muted" }, "Difficulty") : h("span", { class: "small muted" }, "Impact"),
         isTask ? A.stepper(num(x.difficulty, 0), function (v) { update(x.id, { difficulty: v }).then(A.render).catch(A.fail); }, 0, 9)
           : A.stepper(num(x.impact, 3), function (v) { update(x.id, { impact: v }).then(A.render).catch(A.fail); }, 1, 9),
@@ -3228,10 +3298,14 @@ hr.sep { border: none; border-top: 1px solid var(--line); margin: 10px 0; }
       card.appendChild(h("div", { class: "row", style: "margin-top:6px" },
         isTask ? h("button", { class: "btn small", onclick: function () { update(x.id, { bonusNext: num(x.bonusNext, 0) ? 0 : 2 }).then(A.render).catch(A.fail); } },
           num(x.bonusNext, 0) ? "Cancel +2 Impact" : "Progress breakthrough: +2 Impact next roll") : null,
-        !isTask && !x.done ? h("span", { class: "row tight" }, threat, h("button", { class: "btn small warn", onclick: function () { trigger(x, num(threat.value, 0)); } }, "Trigger consequence")) : null,
+        !isTask && !x.done ? h("span", { class: "row tight" }, threat, h("button", { class: "btn small warn", onclick: function () { return trigger(x, num(threat.value, 0)); } }, "Trigger consequence")) : null,
         h("button", { class: "btn small", onclick: function () { update(x.id, { hidden: !x.hidden }).then(A.render).catch(A.fail); } }, x.hidden ? "Show to players" : "Hide from players"),
         h("span", { class: "spacer" }),
-        h("button", { class: "btn small warn", onclick: function () { A.saveExtended(list().filter(function (y) { return y.id !== x.id; })).then(A.render).catch(A.fail); } }, "Delete")));
+        h("button", { class: "btn small warn", onclick: function () {
+          if (S.confirmDelete !== x.id) { S.confirmDelete = x.id; A.render(); return null; }
+          S.confirmDelete = "";
+          return A.removeExtended(x.id).then(A.render).catch(A.fail);
+        } }, S.confirmDelete === x.id ? "Really delete?" : "Delete")));
     }
     if ((x.log || []).length) card.appendChild(h("div", { class: "small muted", style: "margin-top:6px" }, "Log: " + x.log.slice(-4).join(" · ")));
     return card;
@@ -3265,13 +3339,15 @@ hr.sep { border: none; border-top: 1px solid var(--line); margin: 10px 0; }
       h("label", { class: "row tight", style: "margin-top:6px" }, h("input", { type: "checkbox", checked: f.hidden, onchange: function (e) { f.hidden = e.target.checked; } }), "Hide from players (good for consequences)"),
       h("div", { class: "row", style: "margin-top:8px" }, h("button", { class: "btn primary", onclick: function () {
         if (!f.name.trim()) return A.toast("Give it a name.");
+        if (f.busy) return null;
         var x = { id: A.uid(), kind: f.kind, name: f.name.trim(), track: f.track, progress: 0, difficulty: f.difficulty, resistance: f.resistance,
           impact: f.impact, breakthroughs: f.breakthroughs, notes: [f.n1, f.n2], hidden: f.hidden, shipSystem: f.shipSystem, bonusNext: 0, done: false, log: [] };
-        A.saveExtended(list().concat([x])).then(function () {
+        f.busy = true;
+        return A.createExtended(x).then(function () {
           S.xForm = null;
           if (!x.hidden) return A.chat(A.card(x.name, x.kind === "task" ? "new extended task" : "new consequence",
             [(x.kind === "task" ? "Progress track " + x.track + ", Difficulty " + x.difficulty : "Trouble track " + x.track + ", Impact " + x.impact) + ", Resistance " + x.resistance + "."], "#6fa8ff"));
-        }).then(A.render).catch(A.fail);
+        }).then(A.render, function (e) { f.busy = false; A.render(); A.fail(e); });
       } }, "Create")));
   }
 })(this);
@@ -3828,7 +3904,7 @@ hr.sep { border: none; border-top: 1px solid var(--line); margin: 10px 0; }
       card.appendChild(h("div", { class: "row" },
         h("span", { class: "muted small" }, "Creates \u201c" + P.name + "\u201d as an " + type + " token on " + (S.ctx.map || "the current map") + ". Change its image in Edit Token afterwards."),
         h("span", { class: "spacer" }),
-        h("button", { class: "btn primary", onclick: function () { createAndApply(P, forKind); } }, "Create token")));
+        h("button", { class: "btn primary", onclick: function () { return createAndApply(P, forKind); } }, "Create token")));
       return card;
     }
     var willConvert = forKind === "character" ? !(onto.isSTA && !onto.isShip) : !onto.isShip;
@@ -3836,7 +3912,7 @@ hr.sep { border: none; border-top: 1px solid var(--line); margin: 10px 0; }
       h("label", { class: "row tight" }, h("input", { type: "checkbox", checked: st.rename, onchange: function (e) { st.rename = e.target.checked; } }),
         "Rename the token to \u201c" + P.name + "\u201d"),
       h("span", { class: "spacer" }),
-      h("button", { class: "btn primary", onclick: function () { apply(P, onto, forKind, willConvert); } },
+      h("button", { class: "btn primary", onclick: function () { return apply(P, onto, forKind, willConvert); } },
         willConvert ? "Import and convert token" : "Import (replaces this " + forKind + "'s stats)")));
     if (willConvert) card.appendChild(h("div", { class: "muted small" }, onto.name + " will become an " + type + " token."));
     return card;
@@ -3892,7 +3968,7 @@ hr.sep { border: none; border-top: 1px solid var(--line); margin: 10px 0; }
     var isChar = forKind === "character", type = isChar ? A.CHAR_TYPE : A.SHIP_TYPE;
     var kind = st.kind || "Main";
     var ch = isChar ? characterChanges(P, { kind: kind }, {}) : starshipChanges(P, { crewQuality: st.crew }, {});
-    A.api("tokenCreate", { name: P.name, type: type, image: "lib://" + A.NS + "/images/" + (isChar ? "character" : "ship") + ".png",
+    return A.api("tokenCreate", { name: P.name, type: type, image: "lib://" + A.NS + "/images/" + (isChar ? "character" : "ship") + ".png",
       pc: isChar ? (kind === "Main" || kind === "Supporting" ? 1 : 0) : (st.crew ? 0 : 1) }).then(function (res) {
       if (res && res.error === "noType") throw new Error("This campaign doesn't have the " + type + " token type yet. " + A.TYPES_HELP);
       if (!res || !res.id) throw new Error("MapTool didn't create the token.");
@@ -3910,7 +3986,7 @@ hr.sep { border: none; border-top: 1px solid var(--line); margin: 10px 0; }
     var ch = forKind === "character" ? characterChanges(P, { kind: st.kind || "Main" }, target.p) : starshipChanges(P, { crewQuality: st.crew }, target.p);
     var newType = convert ? (forKind === "character" ? A.CHAR_TYPE : A.SHIP_TYPE) : undefined;
     var newName = st.rename && P.name && P.name !== target.name ? P.name : "";
-    A.saveToken(target, ch, newType).then(function () {
+    return A.saveToken(target, ch, newType).then(function () {
       if (newName) { target.name = newName; return A.api("tokenSet", { id: target.id, map: target.map, props: {}, name: newName }); }
     }).then(function () {
       resetPanel();
@@ -4035,7 +4111,7 @@ hr.sep { border: none; border-top: 1px solid var(--line); margin: 10px 0; }
     if (ed) {
       var inp = h("input", { type: "text", placeholder: placeholder, style: "width:60%" });
       box.appendChild(h("div", { class: "row tight" }, inp, h("button", { class: "btn small", onclick: function () {
-        var v = inp.value.trim(); if (!v) return; var ch = {}; ch[key] = items.concat([v]); A.saveToken(t, ch).then(A.render).catch(A.fail); } }, "Add")));
+        var v = inp.value.trim(); if (!v) return null; var ch = {}; ch[key] = items.concat([v]); return A.saveToken(t, ch).then(A.render).catch(A.fail); } }, "Add")));
     }
     return box;
   }
@@ -4071,8 +4147,11 @@ hr.sep { border: none; border-top: 1px solid var(--line); margin: 10px 0; }
           }).then(A.render).catch(A.fail);
         }) }, "Use") : null,
         ed ? h("button", { class: "btn small warn", title: "Remove the award", onclick: function () {
-          var n = p.Awards.slice(); n.splice(i, 1); A.saveToken(t, { Awards: n }).then(A.render).catch(A.fail);
-        } }, "\u2715") : null);
+          // Two presses: the first asks, the second removes.
+          if (S.confirmAward !== openKey) { S.confirmAward = openKey; A.render(); return null; }
+          S.confirmAward = "";
+          var n = p.Awards.slice(); n.splice(i, 1); return A.saveToken(t, { Awards: n }).then(A.render).catch(A.fail);
+        } }, S.confirmAward === openKey ? "Remove?" : "\u2715") : null);
       card.appendChild(row);
       if (S.infoOpen === openKey) card.appendChild(h("div", { class: "infobox" },
         a.condition ? h("p", null, h("b", null, "Condition: "), a.condition) : null,
@@ -4106,7 +4185,7 @@ hr.sep { border: none; border-top: 1px solid var(--line); margin: 10px 0; }
         }
         if (entry) list.push(entry);
         Object.assign(awardPick, { key: "", detail: "", name: "", benefit: "" });   // the same object: controls on screen hold it
-        A.saveToken(t, { Awards: R.normalizeAwards(list) }).then(A.render).catch(A.fail);
+        return A.saveToken(t, { Awards: R.normalizeAwards(list) }).then(A.render).catch(A.fail);
       } }, "Add"));
       card.appendChild(row2);
     }
@@ -4220,7 +4299,7 @@ hr.sep { border: none; border-top: 1px solid var(--line); margin: 10px 0; }
       var kind = h("select", null, h("option", { value: "stun" }, "Stun"), h("option", { value: "deadly" }, "Deadly"));
       ic.appendChild(h("div", { class: "row", style: "margin-top:8px" }, nm, sev, kind, h("button", { class: "btn small", onclick: function () {
         var name = nm.value || "Injury", base = num(sev.value, 1), k = kind.value, s;
-        A.refreshTokens([t]).then(function () {
+        return A.refreshTokens([t]).then(function () {
           s = R.injurySeverity(base, t.p.Protection, false);
           var list = t.p.Injuries.concat([{ id: A.uid(), name: name, severity: s, kind: k, treated: false, prevDefeated: t.p.Defeated ? 1 : 0 }]);
           return A.saveToken(t, { Injuries: list, Defeated: 1 });
@@ -4300,7 +4379,7 @@ hr.sep { border: none; border-top: 1px solid var(--line); margin: 10px 0; }
 
   // Resolves to true once the Injury is avoided and saved.
   function avoidInjury(t, inj, av) {
-    return Promise.all([A.refreshTokens([t]), av.threat ? A.refreshPools() : null]).then(function () {
+    return Promise.all([A.refreshTokens([t]), av.threat || av.award ? A.refreshPools() : null]).then(function () {
       var p = t.p;
       if (!(p.Injuries || []).some(function (i) { return i.id === inj.id; })) { A.toast(t.name + " no longer has that Injury."); return clearHits(inj.id).then(function () { return false; }); }
       var cur = p.Injuries.filter(function (i) { return i.id === inj.id; })[0];
@@ -4431,7 +4510,7 @@ hr.sep { border: none; border-top: 1px solid var(--line); margin: 10px 0; }
       s ? A.portrait(s) : null,
       h("label", { class: "field" }, "Ship", A.select(s ? s.id : "", A.tokenOptions(all, !s), function (v) { S.shipId = v; A.render(); })),
       s && active && active.id === s.id ? h("span", { class: "chip on" }, "Active ship") :
-        (s && S.ctx.isGM && s.isShip ? h("button", { class: "btn small", onclick: function () { A.saveLib({ ActiveShip: { id: s.id, map: s.map } }).then(A.render).catch(A.fail); } }, "Make active ship") : null),
+        (s && S.ctx.isGM && s.isShip ? h("button", { class: "btn small", onclick: function () { return A.saveLib({ ActiveShip: { id: s.id, map: s.map } }).then(A.render).catch(A.fail); } }, "Make active ship") : null),
       h("span", { class: "spacer" }),
       s && A.canEdit(s) ? h("button", { class: "btn small", title: "Move this token to the middle of your map view", onclick: function () { A.moveToView(s).catch(A.fail); } }, "Move to view") : null,
       A.importButton(s, "starship"),
@@ -4639,10 +4718,10 @@ hr.sep { border: none; border-top: 1px solid var(--line); margin: 10px 0; }
       var tt = A.select("Photon", Object.keys(R.TORPEDOES), function () {});
       card.appendChild(h("div", { class: "row", style: "margin-top:8px" }, "Energy:", et, dl, h("button", { class: "btn small", onclick: function () {
         var w = { kind: "energy", type: et.value, delivery: dl.value, name: et.value + " " + dl.value };
-        A.saveToken(s, { ShipWeapons: p.ShipWeapons.concat([w]) }).then(A.render).catch(A.fail); } }, "Add")));
+        return A.saveToken(s, { ShipWeapons: p.ShipWeapons.concat([w]) }).then(A.render).catch(A.fail); } }, "Add")));
       card.appendChild(h("div", { class: "row", style: "margin-top:4px" }, "Torpedo:", tt, h("button", { class: "btn small", onclick: function () {
         var w = { kind: "torpedo", type: tt.value, name: tt.value + " Torpedoes" };
-        A.saveToken(s, { ShipWeapons: p.ShipWeapons.concat([w]) }).then(A.render).catch(A.fail); } }, "Add")));
+        return A.saveToken(s, { ShipWeapons: p.ShipWeapons.concat([w]) }).then(A.render).catch(A.fail); } }, "Add")));
     }
     return card;
   }
@@ -4728,7 +4807,7 @@ hr.sep { border: none; border-top: 1px solid var(--line); margin: 10px 0; }
       // p.308: shields return to maximum at the start of a new scene (also when they're raised again later).
       jobs.push(A.saveToken(s, { Shields: R.shieldsMax(s.p), ShieldsLowered: "", ReservePower: 1, RegainAttempts: 0, Effects: [], ReroutedSystem: "" }));
     });
-    Promise.all(jobs).then(function () {
+    return Promise.all(jobs).then(function () {
       return A.chat(A.card("Scene ends", "", ["Momentum -1 (now " + S.lib.Momentum + "). Ships' shields and Reserve Power restored. Banked assists and opposed Difficulties cleared."], "#f29c38"));
     }).then(A.render).catch(A.fail);
   }

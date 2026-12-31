@@ -966,7 +966,7 @@ input.join { font-family: monospace; font-size: 11px; color: var(--cyan); }
     { name: "Reduce Time", cost: "2", tags: "", desc: "Halve the time the task takes. Not in action scenes." },
     { name: "Swift Action", cost: "2", tags: "", desc: "Take an additional major action at +1 Difficulty." },
     { name: "Extra Minor Action", cost: "1", tags: "", desc: "Take one additional minor action (each minor action once per turn)." },
-    { name: "Recover Stress", cost: "2", tags: "Repeatable", desc: "Remove 1 Stress from yourself or an ally who can hear you (max 3 per task)." },
+    { name: "Recover Stress", cost: "2", tags: "Repeatable", desc: "Remove 1 Stress from yourself or an ally who can hear you (at most 3 per character from one task)." },
     { name: "Added Severity", cost: "2 (1 Intense)", tags: "Repeatable", desc: "+1 Injury severity, max +2." },
     { name: "Disarm", cost: "1-2", tags: "", desc: "Target drops one weapon (2 for two-handed)." },
     { name: "Added Damage", cost: "2 (1 Intense/Depleting)", tags: "Repeatable", desc: "+1 starship damage." },
@@ -1049,7 +1049,7 @@ input.join { font-family: monospace; font-size: 11px; color: var(--cyan); }
   A.NS = "net.wizardsgate.sta2e";
   A.CHAR_TYPE = "STA2e Character";
   A.SHIP_TYPE = "STA2e Ship";
-  A.VERSION = "1.2.5";
+  A.VERSION = "1.9.1";
 
   A.CHAR_PROPS = R.ATTRIBUTES.concat(R.DEPARTMENTS, ["Kind", "Species", "Rank", "Role", "Focuses", "Values", "Talents",
     "Stress", "StressBonus", "Determination", "Injuries", "Defeated", "FatiguedAttribute", "Protection", "Weapons", "Traits", "Notes",
@@ -1551,7 +1551,15 @@ input.join { font-family: monospace; font-size: 11px; color: var(--cyan); }
         break;
       }
       case "libGet":
-        out = {}; (args.keys || []).forEach(function (k) { out[k] = lib[k] === undefined ? "" : lib[k]; }); break;
+        // As api/libGet.mts: players don't get hidden extended tasks and consequences.
+        out = {}; (args.keys || []).forEach(function (k) {
+          var v = lib[k] === undefined ? "" : lib[k];
+          if (k === "Extended" && !ctxOverride.isGM) {
+            var st = v && typeof v === "object" ? v : {};
+            v = Object.assign({}, st, { list: (Array.isArray(st.list) ? st.list : []).filter(function (x) { return !(x && x.hidden); }) });
+          }
+          out[k] = v;
+        }); break;
       case "libSet": {
         // Like MapTool's data store: once a key holds an object/array, it can't be overwritten with a scalar.
         // Same rule as api/libSet.mts for which keys players may write.
@@ -1600,14 +1608,24 @@ input.join { font-family: monospace; font-size: 11px; color: var(--cyan); }
         out = { ok: 1, Assists: JSON.parse(JSON.stringify(all)) }; break;
       }
       case "extendedPatch": {
-        // Mirrors api/extendedPatch.mts.
-        var pf = ["progress", "done", "bonusNext", "log"], patch = args.patch || {};
-        var refusedF = ctxOverride.isGM ? [] : Object.keys(patch).filter(function (f) { return pf.indexOf(f) < 0; });
+        // Mirrors api/extendedPatch.mts: players change progress, done, bonusNext and log on items they can see;
+        // the GM can also create and remove items.
+        var gmX = ctxOverride.isGM, pf = ["progress", "done", "bonusNext", "log"], patch = args.patch || {};
+        var creating = !!(args.create && typeof args.create === "object"), removing = Number(args.remove) === 1;
+        var refusedF = gmX ? [] : Object.keys(patch).filter(function (f) { return pf.indexOf(f) < 0; });
+        if (creating && !gmX) refusedF.push("create");
+        if (removing && !gmX) refusedF.push("remove");
         var xl = ((lib.Extended && lib.Extended.list) || []).map(function (x) { return JSON.parse(JSON.stringify(x)); });
-        var hit = xl.filter(function (x) { return x.id === args.id; })[0];
-        var write = !!hit && !refusedF.length;
-        if (write) { Object.assign(hit, JSON.parse(JSON.stringify(patch))); lib.Extended = { list: xl }; }
-        out = { ok: write ? 1 : 0, found: hit ? 1 : 0, refused: refusedF, list: JSON.parse(JSON.stringify((lib.Extended && lib.Extended.list) || [])) }; break;
+        var hit = xl.filter(function (x) { return x.id === args.id && (gmX || !x.hidden); })[0];
+        var found = !!hit || creating, write = found && !refusedF.length;
+        if (write) {
+          if (removing) xl = xl.filter(function (x) { return x !== hit; });
+          else if (hit) Object.assign(hit, JSON.parse(JSON.stringify(patch)));
+          if (creating) xl.push(JSON.parse(JSON.stringify(args.create)));
+          lib.Extended = { list: xl };
+        }
+        var listOut = ((lib.Extended && lib.Extended.list) || []).filter(function (x) { return gmX || !x.hidden; });
+        out = { ok: write ? 1 : 0, found: found ? 1 : 0, refused: refusedF, list: JSON.parse(JSON.stringify(listOut)) }; break;
       }
       case "roll": {
         var forced = root.MockDice || [];
@@ -1689,6 +1707,8 @@ input.join { font-family: monospace; font-size: 11px; color: var(--cyan); }
   var A = root.App, R = root.Rules, S = A.S, h = A.h, num = A.num, esc = A.esc;
 
   var RNS = "net.wizardsgate.sta2e.remote";
+  // The oldest STA 2E add-on this one works with: awards (1.9.0) and api/hits (1.8.0).
+  var MIN_CORE = "1.9.0";
   var DEFAULT_SERVER = "https://wizardsgate.net/sta-remote/api.php";
   var POLL_MS = 2000;
   var SNAPSHOT_EVERY_MS = 10000;
@@ -1844,6 +1864,7 @@ input.join { font-family: monospace; font-size: 11px; color: var(--cyan); }
     return {
       connection: c ? c.name : "",
       pools: { momentum: S.lib.Momentum, threat: S.lib.Threat, momentumCap: R.MOMENTUM_CAP },
+      settings: { freeDiceCheap: !!(S.lib.Settings && S.lib.Settings.freeDiceCheap) },
       mods: { persistent: num(dp.value, 0), persistentReason: dp.reason || "", oneTime: num(dot.value, 0), oneTimeReason: dot.reason || "" },
       characters: assignedTokens(cid).map(charSnapshot),
       openRoll: X.open[cid] && X.open[cid].ev ? rollView(X.open[cid], false) : null,
@@ -1941,7 +1962,7 @@ input.join { font-family: monospace; font-size: 11px; color: var(--cyan); }
       dice: ev.leaderDice.map(dv), successes: ev.successes, success: res.success, sac: !!res.sac, shutdown: res.shutdown,
       momentum: res.momentumRoll, rollLeft: res.rollLeft, bonusLeft: res.bonusLeft, bonusMomentum: res.bonusLeft,
       pool: S.lib.Momentum, comps: res.comps.slice(), complications: res.comps.filter(function (c) { return c === "open"; }).length,
-      spentLog: res.spentLog.slice(), canReroll: !res.spentLog.length && !finished, stressFixed: stressFixedView(res), stressBy: res.stressBy || {},
+      spentLog: res.spentLog.slice(), canReroll: canReroll(res) && !finished, stressFixed: stressFixedView(res), stressBy: res.stressBy || {},
       determination: t ? t.p.Determination : 0, kind: t ? t.p.Kind : "", perfect: res.perfect,
       ship: ev.ship ? { name: ev.ship.name, dice: ev.ship.dice.map(dv), successes: ev.ship.successes, rerouted: ev.ship.rerouted, counted: ev.helpersCount } : null,
       awards: finished ? [] : resultAwardOptions(res, t), awardsUsed: (res.awardsUsed || []).map(function (k) { return awardNamed(t, k); }),
@@ -1963,6 +1984,10 @@ input.join { font-family: monospace; font-size: 11px; color: var(--cyan); }
     return out;
   }
   function touch(res) { res.v = (res.v || 0) + 1; res.at = Date.now(); }
+  // Re-rolls come first: not after a Momentum spend, a complication avoided or ignored, or an award used on the result.
+  function canReroll(res) {
+    return !res.spentLog.length && !res.comps.some(function (c) { return c !== "open"; }) && !Object.keys(res.awardResult || {}).length;
+  }
 
   function rollCardHtml(res) {
     var ev = res.ev, rows = [];
@@ -2117,7 +2142,7 @@ input.join { font-family: monospace; font-size: 11px; color: var(--cyan); }
     if (act === "finish") return finishOpen(cid, "");
 
     if (act === "reroll") {
-      if (res.spentLog.length) throw new Error("Re-roll before spending Momentum.");
+      if (!canReroll(res)) throw new Error("Re-roll first, before spending Momentum, avoiding or ignoring a complication, or using an award.");
       var idx = (Array.isArray(cmd.dice) ? cmd.dice : []).map(function (i) { return num(i, -1); })
         .filter(function (i, k, arr) { return i >= 0 && i < res.dice.length && arr.indexOf(i) === k; });
       if (!idx.length) throw new Error("Pick the dice to re-roll first.");
@@ -2350,6 +2375,7 @@ input.join { font-family: monospace; font-size: 11px; color: var(--cyan); }
       X.conns = res.connections || [];
       X.serverNow = res.now || 0;
       X.campaignName = res.name || "";
+      X.lobby = res.lobby || null;   // relay 4: { listed, requests }
       noticeRequests(res.requests || []);
       X.status = "ok"; X.statusText = ""; X.lastSync = Date.now();
       var cmds = res.commands || [];
@@ -2446,6 +2472,15 @@ input.join { font-family: monospace; font-size: 11px; color: var(--cyan); }
     }).catch(function (e) { A.toast(String(e.message || e)); });
   }
   function lobbyUrl() { return (X.cfg.server || "").replace(/api\.php(\?.*)?$/, ""); }
+  function setLobby(change) {
+    var next = Object.assign({ listed: false, requests: true }, X.lobby || {}, change);
+    X.lobbyBusy = true; render();
+    relay({ action: "gm.setLobby", campaign: X.cfg.campaign, gmKey: X.cfg.gmKey, listed: !!next.listed, requests: !!next.requests }).then(function (res) {
+      X.lobby = res.lobby || next; X.lobbyBusy = false;
+      logLine(X.lobby.listed ? "Listed in the lobby" + (X.lobby.requests ? ", join requests on" : ", join requests off") : "Not listed in the lobby");
+      render();
+    }).catch(function (e) { X.lobbyBusy = false; render(); A.toast(String(e.message || e)); });
+  }
 
   /* ---------------- GM actions ---------------- */
   function setupServer() {
@@ -2576,8 +2611,20 @@ input.join { font-family: monospace; font-size: 11px; color: var(--cyan); }
     var nm = h("input", { type: "text", value: X.campaignName, maxlength: 80, style: "width:100%" });
     nm.addEventListener("change", function () { renameCampaign(nm.value.trim()); });
     card.appendChild(h("label", { class: "field wide" }, "Game name shown to players", nm));
-    card.appendChild(h("div", { class: "muted small" }, "While the link is on, players can open ", h("b", null, lobbyUrl()),
-      " and pick their connection: with its PIN, or by asking you to approve them."));
+    if (X.lobby) {
+      card.appendChild(h("div", { class: "row" },
+        h("label", { class: "row tight" }, h("input", { type: "checkbox", checked: !!X.lobby.listed, disabled: X.lobbyBusy ? true : null,
+          onchange: function (e) { setLobby({ listed: e.target.checked }); } }), h("b", null, "List this game in the lobby")),
+        h("label", { class: "row tight" + (X.lobby.listed ? "" : " muted") }, h("input", { type: "checkbox", checked: !!X.lobby.requests, disabled: X.lobbyBusy || !X.lobby.listed ? true : null,
+          onchange: function (e) { setLobby({ requests: e.target.checked }); } }), "Players can ask to join")));
+      card.appendChild(h("div", { class: "muted small" }, X.lobby.listed ?
+        ["Anyone who opens ", h("b", null, lobbyUrl()), " sees this game's name and its connections while the link is on. Players pick theirs and enter its PIN" +
+          (X.lobby.requests ? ", or ask you to let them in." : ".")] :
+        ["Not listed: players join from their link. Tick the box to let them pick their connection at ", h("b", null, lobbyUrl()), " instead."]));
+    } else {
+      card.appendChild(h("div", { class: "muted small" }, "While the link is on, players can open ", h("b", null, lobbyUrl()),
+        " and pick their connection: with its PIN, or by asking you to approve them."));
+    }
     card.appendChild(h("div", { class: "muted small" }, X.cfg.server));
     card.appendChild(h("div", { class: "muted small" }, "Keep this window open during the session: players' commands run while it's open and the link is on."));
     card.appendChild(h("div", { class: "row" },
@@ -2688,6 +2735,9 @@ input.join { font-family: monospace; font-size: 11px; color: var(--cyan); }
       h("div", null, h("button", { class: "btn small", onclick: start }, "Try again"))));
     else if (!S.ctx.isGM) main.appendChild(h("div", { class: "notice" }, "The remote link is run by the GM."));
     else {
+      if (X.coreOld) main.appendChild(h("div", { class: "notice bad" }, h("b", null, "Update the STA 2E add-on. "),
+        "This remote add-on needs STA 2E " + MIN_CORE + " or newer; this campaign has " + (X.coreVersion ? X.coreVersion : "an older one") +
+        ". Until then, some players' commands (answering hits, awards) won't work."));
       main.appendChild(serverCard());
       if (X.cfg.campaign) connectionsCard().forEach(function (c) { main.appendChild(c); });
       main.appendChild(activityCard());
@@ -2699,8 +2749,21 @@ input.join { font-family: monospace; font-size: 11px; color: var(--cyan); }
   A.render = render;
   A.renderRemote = render;
 
+  // "1.8.4" < "1.9.0" < "1.10.0"
+  function olderThan(a, b) {
+    var x = String(a).split("."), y = String(b).split(".");
+    for (var i = 0; i < 3; i++) { var d = (parseInt(x[i], 10) || 0) - (parseInt(y[i], 10) || 0); if (d) return d < 0; }
+    return false;
+  }
+  function checkCore() {
+    return A.api("version", {}).then(function (v) {
+      X.coreVersion = String((v && v.version) || "");
+      X.coreOld = !X.coreVersion || olderThan(X.coreVersion, MIN_CORE);
+    }, function () { X.coreVersion = ""; X.coreOld = true; }).then(render);
+  }
   function start() {
     S.loading = true; render();
+    checkCore();
     return Promise.all([A.loadAll(), loadConfig()]).then(function () {
       loadOpen(X.openRaw);
       render();

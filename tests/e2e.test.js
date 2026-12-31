@@ -815,6 +815,120 @@ const VERSION = JSON.parse(fs.readFileSync(path.join(ROOT, "src/STA2e/library.js
     M.tokens.pc2.owner = pc2Owner; M.tokens.pc2.props.Awards = "[]";
     M.tokens.pc1.props = pc1Props;
     await fresh(true);
+
+    // ---- 18. 1.9.1: third-review fixes ----
+    const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+    const twice = (b) => { b.click(); b.click(); };
+    const xt = (id, extra) => Object.assign({ id: id, kind: "task", name: "Task " + id, track: 10, progress: 0, difficulty: 2, resistance: 0, impact: 3,
+      breakthroughs: false, notes: [], hidden: false, log: [], done: false, bonusNext: 0 }, extra || {});
+    // Double-clicks do the job once.
+    S.tab = "extended"; S.xForm = null; A.render(); S.xForm.name = "Stabilize the core"; A.render();
+    twice(btn(/^Create$/)); await sleep(400);
+    ok(M.lib.Extended.list.length === 1, "double-click on Create makes one extended task (" + M.lib.Extended.list.length + ")");
+    M.lib.Extended = { list: [xt("c1", { kind: "consequence", name: "Alert" })] }; M.lib.Threat = 6; await A.refreshPools(); A.render();
+    const chats18 = M.log.length;
+    const tsel = [...document.querySelectorAll("select")].find(s => [...s.options].some(o => /spend 2 Threat/.test(o.textContent))); tsel.value = "2";
+    twice(btn(/^Trigger consequence$/)); await sleep(500);
+    ok(M.lib.Threat === 4 && M.lib.Extended.list[0].progress === 5 && M.log.length === chats18 + 1,
+      "double-click on Trigger consequence spends 2 Threat once and marks 5 once (Threat " + M.lib.Threat + ", trouble " + M.lib.Extended.list[0].progress + ")");
+    M.lib.Extended.list[0].progress = 6; A.render();   // marked elsewhere; this window still shows 5
+    btn(/^Trigger consequence$/).click(); await sleep(400);
+    ok(M.lib.Extended.list[0].progress === 9, "Trigger consequence adds to the current track, not the one on screen (" + M.lib.Extended.list[0].progress + ")");
+    // The GM creating, deleting and stepping keeps what players marked meanwhile.
+    M.lib.Extended = { list: [xt("a1")] }; await A.refreshPools(); A.render();
+    M.lib.Extended.list[0].progress = 4;              // a player marks 4; the GM's window still shows 0
+    S.xForm = null; A.render(); S.xForm.name = "Second task"; A.render();
+    btn(/^Create$/).click(); await sleep(400);
+    ok(M.lib.Extended.list.length === 2 && M.lib.Extended.list[0].progress === 4, "GM creating a task keeps progress a player just marked (" + M.lib.Extended.list[0].progress + ")");
+    M.lib.Extended.list[0].progress = 6; A.render();
+    const plus18 = [...document.querySelectorAll(".card")].find(c => /Task a1/.test(c.textContent)).querySelector(".stepper button:last-child");
+    plus18.click(); await sleep(400);
+    ok(M.lib.Extended.list[0].progress === 7, "GM's progress + adds 1 to the current track (" + M.lib.Extended.list[0].progress + ")");
+    const second = M.lib.Extended.list[1].id;
+    M.lib.Extended.list[0].progress = 8;
+    await A.refreshPools(); A.render();
+    const delB = [...[...document.querySelectorAll(".card")].find(c => /Second task/.test(c.textContent)).querySelectorAll("button")].find(b => /^Delete$/.test(b.textContent));
+    delB.click(); await sleep(50);
+    ok(M.lib.Extended.list.length === 2 && !!btn(/^Really delete\?$/), "Delete asks first");
+    M.lib.Extended.list[0].progress = 9;
+    btn(/^Really delete\?$/).click(); await sleep(400);
+    ok(M.lib.Extended.list.length === 1 && M.lib.Extended.list[0].id !== second && M.lib.Extended.list[0].progress === 9,
+      "GM deleting a task removes just that one, keeping progress marked meanwhile (" + M.lib.Extended.list.map(x => x.id + ":" + x.progress).join(",") + ")");
+    // Hidden items stay with the GM, in the macros as well as the window.
+    M.lib.Extended = { list: [xt("v1"), xt("h1", { kind: "consequence", hidden: true })] };
+    await fresh(false);
+    M.lib.Extended = { list: [xt("v1"), xt("h1", { kind: "consequence", hidden: true })] };
+    const lg = await A.api("libGet", { keys: ["Extended"] });
+    ok(lg.Extended.list.length === 1 && lg.Extended.list[0].id === "v1", "player: libGet leaves out hidden extended items");
+    const hp = await A.api("extendedPatch", { id: "h1", patch: { progress: 3 } });
+    ok(!hp.found && M.lib.Extended.list[1].progress === 0 && hp.list.every(x => !x.hidden), "player: extendedPatch can't find or reveal a hidden item");
+    const cr = await A.api("extendedPatch", { create: xt("p1") });
+    const rm = await A.api("extendedPatch", { id: "v1", remove: 1 });
+    ok(!cr.ok && cr.refused.includes("create") && !rm.ok && rm.refused.includes("remove") && M.lib.Extended.list.length === 2, "player: can't create or remove extended items");
+    await fresh(true);
+    M.lib.Extended = { list: [xt("v1"), xt("h1", { kind: "consequence", hidden: true })] };
+    ok((await A.api("libGet", { keys: ["Extended"] })).Extended.list.length === 2, "GM: libGet still returns hidden items");
+    M.lib.Extended = { list: [] };
+    // An award used just after Start Mission counts against the new mission.
+    M.tokens.pc1.props.Awards = JSON.stringify([held("LegionOfHonor")]); M.tokens.pc1.props.AwardUses = "{}";
+    M.lib.Mission = 1; await A.reload();
+    M.lib.Mission = 2;                                  // the GM started mission 2; this window hasn't caught up
+    const u1 = await A.useAward(A.tok("pc1"), "LegionOfHonor");
+    const u2 = await A.useAward(A.tok("pc1"), "LegionOfHonor");
+    ok(u1 === true && JSON.parse(M.tokens.pc1.props.AwardUses).mission === 2 && u2 === false, "award used after Start Mission is recorded for the new mission, and can't be used twice");
+    // Re-rolls come before anything else on the result.
+    M.lib.Threat = 6; await A.refreshPools();
+    A.newRoll("pc1"); Object.assign(S.r, { attr: "Control", dept: "Engineering", baseDiff: 1 }); window.MockDice = [1, 20]; await A.doRoll();
+    await A.buyOffComplication(0);
+    S.r.result.pick = { 1: true }; window.MockDice = [5]; await A.rerollPicked("free");
+    ok(S.r.result.comps.length === 1 && S.r.result.comps[0] === "bought" && S.r.result.dice[1] === 20 && btn(/^Re-roll picked: free/).disabled,
+      "no re-roll after a complication is bought off (button disabled, die kept)");
+    S.r.result = null;
+    M.tokens.pc1.props.AwardUses = "{}"; M.lib.Mission = 3; await A.reload();
+    A.newRoll("pc1"); Object.assign(S.r, { attr: "Control", dept: "Engineering", baseDiff: 1 }); window.MockDice = [1, 20]; await A.doRoll();
+    await A.resultAward("LegionOfHonor", "ignore");
+    S.r.result.pick = { 1: true }; window.MockDice = [5]; await A.rerollPicked("free");
+    ok(S.r.result.comps[0] === "ignored" && S.r.result.dice[1] === 20, "no re-roll after the Legion of Honor ignores a complication");
+    S.r.result = null;
+    M.tokens.pc1.props = Object.assign({}, pc1Props);
+    // Removing an award takes two presses.
+    M.tokens.pc1.props.Awards = JSON.stringify([held("StarCross")]); await A.reload();
+    S.tab = "character"; S.charId = "pc1"; A.render();
+    btn(/^\u2715$/) && [...document.querySelectorAll("button")].filter(b => b.title === "Remove the award")[0].click(); await sleep(50);
+    ok(JSON.parse(M.tokens.pc1.props.Awards).length === 1 && !!btn(/^Remove\?$/), "removing an award asks first");
+    btn(/^Remove\?$/).click(); await sleep(300);
+    ok(JSON.parse(M.tokens.pc1.props.Awards).length === 0, "...and the second press removes it");
+    M.tokens.pc1.props = Object.assign({}, pc1Props);
+    // An attack's Calibrate Weapons and Weakness go only when its damage is saved.
+    await fresh(true);
+    M.tokens.ship1.props.Effects = JSON.stringify([{ key: "calibrateWeapons", label: "Weapons calibrated" }]);
+    M.tokens.ship2.props.Effects = JSON.stringify([{ key: "weakness", label: "Weakness found" }]);
+    await A.reload();
+    A.startAction(A.actionById("tac_fire_energy")); S.r.tokenId = "pc1"; S.r.atk.target = "ship2"; window.MockDice = [1, 2, 3]; await A.doRoll();
+    const call0 = M.call;
+    M.call = function (name, args) { return name === "tokenSet" && args.id === "ship2" ? Promise.resolve({ ok: 0, error: "noToken", count: 0, refused: [] }) : call0(name, args); };
+    try { await A.applyShipAttack(); } catch (e) { }
+    M.call = call0;
+    ok(/calibrateWeapons/.test(M.tokens.ship1.props.Effects) && /weakness/.test(M.tokens.ship2.props.Effects) && !S.r.result.applied,
+      "a damage save that fails leaves Calibrate Weapons and the Weakness in place");
+    await A.applyShipAttack();
+    ok(!/calibrateWeapons/.test(M.tokens.ship1.props.Effects) && !/weakness/.test(M.tokens.ship2.props.Effects) && S.r.result.applied,
+      "once the damage is saved, both are used up");
+    S.r.result = null;
+    // Import: a double-click on Create token makes one token.
+    const nTok = Object.keys(M.tokens).length;
+    S.tab = "character"; A.render(); btn(/^Import…$/).click();
+    const ta18 = document.querySelector(".importer textarea");
+    ta18.value = JSON.stringify({ name: "Probe Officer", type: "character", system: { attributes: {}, disciplines: {}, stress: { value: 9, max: 9 }, determination: { value: 1 } }, items: [] });
+    ta18.dispatchEvent(new Event("input")); btn(/^Preview$/).click();
+    const dsel = document.querySelector(".importer select"); dsel.value = "new"; dsel.dispatchEvent(new Event("change"));
+    twice(btn(/^Create token$/)); await sleep(600);
+    ok(Object.keys(M.tokens).length === nTok + 1, "double-click on Create token makes one token (" + (Object.keys(M.tokens).length - nTok) + ")");
+    Object.keys(M.tokens).slice(nTok).forEach(id => { delete M.tokens[id]; });
+    // Text: Recover Stress is capped per character.
+    S.tab = "actions"; S.actGroup = "Momentum Spends"; A.render();
+    ok(/at most 3 per character from one task/.test(document.body.textContent), "Momentum spends: Recover Stress says 3 per character");
+    await fresh(true);
     return out;
   }, VERSION);
   results.forEach(l => console.log(l));
@@ -822,8 +936,8 @@ const VERSION = JSON.parse(fs.readFileSync(path.join(ROOT, "src/STA2e/library.js
   // Remote window: player rolls pay and bank through poolAdd
   const p2 = await browser.newPage();
   p2.on("pageerror", e => errors.push("remote pageerror: " + e.message));
-  let relayPhase = false;   // the relay checks provoke 403s on purpose (an old key, an old link)
-  p2.on("console", m => { if (m.type() === "error" && !(relayPhase && /status of 403/.test(m.text()))) errors.push("remote console: " + m.text()); });
+  let relayPhase = false;   // the relay checks provoke 403, 404 and 429 answers on purpose (an old key, an old link, refused requests)
+  p2.on("console", m => { if (m.type() === "error" && !(relayPhase && /status of (403|404|429)/.test(m.text()))) errors.push("remote console: " + m.text()); });
   await p2.goto("file://" + path.resolve(remotePath));
   await p2.waitForFunction(() => window.App && App.X && !App.S.loading && App.S.order.length > 0);
   const r2 = await p2.evaluate(async () => {
@@ -930,6 +1044,18 @@ const VERSION = JSON.parse(fs.readFileSync(path.join(ROOT, "src/STA2e/library.js
     M.tokens.pc1.props.Injuries = "[]"; M.tokens.pc1.props.Defeated = 0; M.tokens.pc1.props.Stress = 0;
     M.tokens.pc1.props.Awards = "[]"; M.tokens.pc1.props.AwardUses = "{}"; M.lib.Hits = {};
     await A.loadAll();
+
+    // 0.8.1: re-rolls come first; the snapshot carries the dice house rule; an old STA 2E add-on is flagged
+    M.lib.Threat = 6; M.lib.Momentum = 0; window.MockDice = [1, 20];
+    const rr = await A.remoteRunners.roll("c1", { tokenId: "pc1", attr: "Control", dept: "Engineering", difficulty: 1 });
+    await A.remoteRunners.rollAction("c1", { rollId: rr.rollId, action: "avoid", index: 0 });
+    err = ""; try { await A.remoteRunners.rollAction("c1", { rollId: rr.rollId, action: "reroll", dice: [1], source: "free" }); } catch (e) { err = e.message; }
+    ok(/Re-roll first/.test(err) && M.lib.Threat === 8, "no re-roll after a complication is avoided (Threat " + M.lib.Threat + ")");
+    await A.remoteRunners.rollAction("c1", { rollId: rr.rollId, action: "finish" });
+    M.lib.Settings = { freeDiceCheap: true }; await A.loadAll();
+    ok(A.remoteSnapshot("c1").settings.freeDiceCheap === true, "the snapshot says the GM's free-dice house rule is on");
+    M.lib.Settings = {}; await A.loadAll();
+    ok(A.remoteSnapshot("c1").settings.freeDiceCheap === false, "...and off");
     return out;
   });
   r2.forEach(l => console.log(l));
@@ -960,7 +1086,14 @@ const VERSION = JSON.parse(fs.readFileSync(path.join(ROOT, "src/STA2e/library.js
         btn(/^Set up$/).click();
         ok(await until(() => X.cfg.gmKey && X.cfg.linkOn && X.status === "ok"), "set up a campaign on the relay (" + X.status + " " + X.statusText + ")");
         const ping = await post({ action: "ping" });
-        ok(ping.version === 3, "relay reports version 3");
+        ok(ping.version === 4, "relay reports version 4");
+        // The lobby: nothing listed until the GM ticks it; then connections without characters' names.
+        const inLobby = async () => ((await post({ action: "lobby.list" })).campaigns || []).filter(c => c.campaign === X.cfg.campaign)[0];
+        ok(!(await inLobby()), "a new game isn't in the public lobby");
+        ok(X.lobby && X.lobby.listed === false && X.lobby.requests === true, "the Remote window shows the lobby settings from the relay (listed off, requests on)");
+        const lobbyBox = () => [...document.querySelectorAll("label")].find(l => /List this game in the lobby/.test(l.textContent)).querySelector("input");
+        lobbyBox().click();
+        ok(await until(() => X.lobby && X.lobby.listed), "ticking List this game in the lobby turns it on");
 
         const k1 = X.cfg.gmKey;
         btn(/^New GM key$/).click(); A.render();
@@ -977,6 +1110,25 @@ const VERSION = JSON.parse(fs.readFileSync(path.join(ROOT, "src/STA2e/library.js
         btn(/^New connection$/).click();
         ok(await until(() => X.conns.some(c => c.name === "Ann") && Object.keys(X.assign).length === 1), "a connection with a join link");
         const cid = Object.keys(X.assign)[0], join1 = X.assign[cid].join, t1 = join1.split("#t=")[1];
+        X.assign[cid].tokens = [{ id: "pc1", map: "Bridge" }]; X.lastSnapAt = 0; X.sentSnaps = {};
+        await new Promise(r => setTimeout(r, 2600));
+        const listed = await inLobby();
+        ok(listed && listed.connections.length === 1 && listed.connections[0].name === "Ann" && !("characters" in listed.connections[0]),
+          "listed: the lobby shows the connection's name, not its characters");
+        const ask = () => post({ action: "lobby.request", campaign: X.cfg.campaign, conn: cid, name: "Visitor" });
+        const a1 = await ask(), a2 = await ask(), a3 = await ask();
+        ok(a1.ok && a2.ok && a3.error === "busy", "two join requests wait from one address; a third is refused (" + a3.error + ")");
+        await until(() => X.requests.length === 2, 6000);
+        for (let i = 0; i < 4 && X.requests.length; i++) { const n = X.requests.length; btn(/^Deny$/).click(); await until(() => X.requests.length < n, 4000); }
+        const reqBox = () => [...document.querySelectorAll("label")].find(l => /Players can ask to join/.test(l.textContent)).querySelector("input");
+        reqBox().click();
+        ok(await until(() => X.lobby && X.lobby.requests === false), "the GM can turn join requests off");
+        ok((await ask()).error === "requestsOff" && (await inLobby()).requests === false, "...and the relay refuses them, saying so in the list");
+        reqBox().click(); await until(() => X.lobby && X.lobby.requests === true);
+        lobbyBox().click();
+        ok(await until(() => X.lobby && !X.lobby.listed) && !(await inLobby()), "unticking takes the game off the list");
+        const joinUnlisted = await post({ action: "lobby.join", campaign: X.cfg.campaign, conn: cid, pin: "1234" });
+        ok(joinUnlisted.error === "notOnline", "an unlisted game can't be joined from the lobby");
         ok((await post({ action: "player.state", token: t1 })).ok, "the first link works");
         btn(/^New link$/).click(); A.render();
         btn(/^Really\? Their old link stops working$/).click();
@@ -1042,6 +1194,16 @@ const VERSION = JSON.parse(fs.readFileSync(path.join(ROOT, "src/STA2e/library.js
       okp(await waitFor(() => gm(() => (JSON.parse(MockBackend.tokens.pc1.props.AwardUses).used || {}).GrankiteOrderOfTactics === 1)), "Use on the sheet ticks off the Grankite Order");
       const uses = await gm(() => JSON.parse(MockBackend.tokens.pc1.props.AwardUses));
       okp(uses.mission === 7 && uses.used.StarCross === 1 && uses.used.LegionOfHonor === 1 && uses.used.KaragiteOrderOfHeroism === 1, "all four uses recorded for mission 7");
+      // 0.8.1: no Actions tab without the actions list; the price follows the GM's house rule
+      okp(!(await p3.evaluate(() => [...document.querySelectorAll("nav button")].some(b => /^Actions$/.test(b.textContent.trim())))), "no Actions tab while the remote add-on doesn't send the actions list");
+      await gm(() => { MockBackend.lib.Settings = { freeDiceCheap: true }; MockBackend.lib.Momentum = 2; App.X.lastSnapAt = 0; });
+      await waitFor(() => p3.evaluate(() => !!(window.STAPlayer.S.snap && window.STAPlayer.S.snap.settings && window.STAPlayer.S.snap.settings.freeDiceCheap)));
+      await p3.click(".grid.attrs .tile:has-text('Control')");
+      await p3.click(".grid.depts .tile:has-text('Engineering')");
+      await p3.click(".row:has-text('Bonus dice') .stepper button:has-text('+')");
+      await p3.click(".seg button:has-text('+1d20')");
+      okp(/Pay 1 Momentum/.test(await text()), "1 free die + 1 bought with the house rule on: the page says 1 Momentum, as charged");
+      await gm(() => { MockBackend.lib.Settings = {}; App.X.lastSnapAt = 0; });
       await p3.close();
       await gm(() => { const M = MockBackend; M.tokens.pc1.props.Awards = "[]"; M.tokens.pc1.props.AwardUses = "{}"; M.tokens.pc1.props.Injuries = "[]"; M.lib.Hits = {};
         const chk = document.querySelector("input[type=checkbox]"); if (chk && chk.checked) chk.click(); });

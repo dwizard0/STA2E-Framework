@@ -1,5 +1,39 @@
 # Changelog
 
+## Core 1.9.1 / Remote 0.8.1 / Relay 4
+
+Fixes from the third review, privacy in the relay's lobby, and the MIT license.
+
+### Core
+- **A double-click no longer does a job twice.** Any button whose action saves something ignores a second press until the first finishes. Before, Create on the Extended tab made two tasks, Trigger consequence spent the Threat twice, and Import's Create token made two tokens.
+- **Trigger consequence** works from the current track and Threat, so trouble marked from another window counts. The GM's progress **+** and **−** add to the current track too.
+- **Creating or deleting an extended task changes only that task.** Before, it saved the whole list from the GM's window, which could undo progress a player had just marked. Delete now asks first.
+- **Awards right after Start Mission:** a window that hadn't caught up with the new mission could record an award under the old one, so it could be used again. Award use now re-reads the mission first.
+- **Re-rolls come first.** Once a complication is bought off or ignored, or an award is used on the result, the re-roll buttons are off, as after a Momentum spend. Before, re-rolling the 20 removed the complication and kept the Threat paid for it.
+- **Calibrate Weapons, Targeting Solution and a Weakness are used up only when the attack's damage is saved.** If the save failed, they used to be gone anyway.
+- **Hidden extended tasks and consequences stay with the GM** in the macros as well as the window: `api/libGet` and `api/extendedPatch` leave them out for players.
+- Removing an award asks first. "Ready" awards are shown in green. The Momentum spends list says Recover Stress is capped at 3 per character from one task.
+
+### Remote add-on and player page
+- **The dice price follows the GM's house rule.** With "a free bonus die doesn't raise the cost" on, the player page showed the rules-as-written price; it now shows what's charged.
+- The Roll button shows the doubled critical range when Star Cross is ticked.
+- **The Actions tab appears only when the remote add-on sends the actions list.** No remote add-on does yet, so the tab no longer sits on "Loading…".
+- Re-rolls come first here too: none after a complication is avoided or ignored, or an award is used.
+- The Remote window warns when the STA 2E add-on is older than 1.9.0, which it needs for awards and hits.
+
+### Relay 4: the lobby
+- **A game shows in the public lobby only when the GM ticks "List this game in the lobby"** in the Remote window. It's off for every game until then, existing ones included: tick it once if your players pick their connection from the lobby. Join links work either way.
+- The public list shows connections' names, not their characters.
+- **"Players can ask to join"** lets the GM turn join requests off. At most two requests can wait from one network address.
+- Update `api.php` and the player page together. Older remote add-ons keep working with relay 4, but their games stay off the list.
+
+### Token types
+- STA2e Character and STA2e Ship gain **TalentInfo** and **TraitInfo**, the talent and trait text kept from the builder. Import `STA2e-TokenTypes.mtprops` again to see them in Edit Token.
+
+### Repository
+- The code is released under the **MIT License**.
+- Pushing a version tag drafts the GitHub release with the packages built from that tag, `STA2e-Relay.zip` and the notes. Issue templates, a syntax check that keeps the pages within ES2017, README screenshots, and INSTALL updates.
+
 ## Core 1.9.0 / Remote 0.8.0 / Relay 3
 
 Reputation and Starfleet awards, to go with the STA builder's Reputation rolls.
