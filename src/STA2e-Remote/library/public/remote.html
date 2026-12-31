@@ -1596,6 +1596,12 @@ input.join { font-family: monospace; font-size: 11px; color: var(--cyan); }
     });
   };
 
+  // An opposed Difficulty applies to this token's next task: not to whoever set it, and only to the one it was set
+  // against, if any (shared with the remote add-on's runners).
+  A.opposedFor = function (opp, tokenId) {
+    return !!opp && opp.value !== undefined && opp.fromId !== tokenId && (!opp.forId || opp.forId === tokenId);
+  };
+
   // Hits waiting for the target's choice: avoid the Injury or accept it (api/hits). add: {hitId: hit}, remove: [hitId].
   A.changeHits = function (add, remove) {
     return A.api("hits", { add: add || {}, remove: remove || [] }).then(function (res) {
@@ -2112,7 +2118,7 @@ input.join { font-family: monospace; font-size: 11px; color: var(--cyan); }
  */
 (function (root) {
   "use strict";
-  var A = root.App, R = root.Rules, Ops = root.Ops, S = A.S, h = A.h, num = A.num, esc = A.esc;
+  var A = root.App, R = root.Rules, Ops = root.Ops, D = root.GameData, S = A.S, h = A.h, num = A.num, esc = A.esc;
 
   var RNS = "net.wizardsgate.sta2e.remote";
   // The oldest STA 2E add-on this one works with: awards (1.9.0) and api/hits (1.8.0).
@@ -2256,7 +2262,26 @@ input.join { font-family: monospace; font-size: 11px; color: var(--cyan); }
     R.SYSTEMS.forEach(function (k) { systems[k] = p[k]; });
     R.DEPARTMENTS.forEach(function (k) { depts[k] = p[k]; });
     return { id: s.id, name: s.name, systems: systems, depts: depts, rerouted: p.ReroutedSystem || "",
-      destroyed: R.SYSTEMS.filter(function (k) { return R.systemDestroyed(p, k); }) };
+      destroyed: R.SYSTEMS.filter(function (k) { return R.systemDestroyed(p, k); }),
+      // Remote 0.9.0: what the player page's Actions tab shows and checks.
+      effects: (p.Effects || []).map(function (e) { return { key: e.key, label: e.label || e.key }; }),
+      reservePower: num(p.ReservePower, 0) ? 1 : 0, shieldsRaised: num(p.ShieldsRaised, 1) ? 1 : 0, weaponsArmed: num(p.WeaponsArmed, 0) ? 1 : 0,
+      regainAttempts: num(p.RegainAttempts, 0), shields: num(p.Shields, 0), shieldsMax: R.shieldsMax(p),
+      critical: R.criticalDamage(p) ? 1 : 0 };
+  }
+  // Extended tasks players can roll toward: not hidden, not finished, not consequences (p.271).
+  function extendedSnapshot() {
+    return (S.lib.Extended || []).filter(function (x) { return x && !x.hidden && !x.done && x.kind !== "consequence"; }).map(function (x) {
+      return { id: x.id, name: x.name, track: num(x.track, 1), progress: num(x.progress, 0), difficulty: num(x.difficulty, 2), resistance: num(x.resistance, 0),
+        breakthroughs: x.breakthroughs ? R.breakthroughPoints(num(x.track, 1)) : [], shipSystem: x.shipSystem || "" };
+    });
+  }
+  // An opposed Difficulty waiting for one of this connection's characters (or whoever rolls next).
+  function opposedSnapshot(cid) {
+    var opp = S.lib.Opposed;
+    if (!opp || opp.value === undefined) return null;
+    var mine = assignedTokens(cid).filter(function (t) { return A.opposedFor(opp, t.id); });
+    return mine.length ? { value: num(opp.value, 0), fromName: opp.fromName || "", forId: opp.forId || "" } : null;
   }
   function snapshotFor(cid) {
     var c = X.conns.filter(function (x) { return x.id === cid; })[0];
@@ -2269,6 +2294,8 @@ input.join { font-family: monospace; font-size: 11px; color: var(--cyan); }
       characters: assignedTokens(cid).map(charSnapshot),
       openRoll: X.open[cid] && X.open[cid].ev ? rollView(X.open[cid], false) : null,
       ship: shipSnapshot(),
+      extended: extendedSnapshot(),
+      opposed: opposedSnapshot(cid),
       attributes: R.ATTRIBUTES, departments: R.DEPARTMENTS, systems: R.SYSTEMS
     };
   }
@@ -2308,7 +2335,8 @@ input.join { font-family: monospace; font-size: 11px; color: var(--cyan); }
     { key: "initiative", label: "Keep the Initiative", cost: 2 },
     { key: "swift", label: "Swift Action", cost: 2 },
     { key: "minor", label: "Extra Minor Action", cost: 1 },
-    { key: "stress", label: "Recover 1 Stress", cost: 2, max: 3 }
+    { key: "stress", label: "Recover 1 Stress", cost: 2, max: 3 },
+    { key: "progress", label: "Additional Progress (+1 Impact)", cost: 2, extended: true }   // p.270, extended tasks only
   ];
   X.open = {};   // connection id -> open roll
 
@@ -2330,7 +2358,7 @@ input.join { font-family: monospace; font-size: 11px; color: var(--cyan); }
 
   function evalOpen(res) {
     var ev = R.evaluateTask({ difficulty: res.difficulty, compRange: res.compRange,
-      leader: { tn: res.tn, critMax: res.critMax, dice: res.dice }, ship: res.shipSpec, bonusMomentum: res.bonusMomentum });
+      leader: { tn: res.tn, critMax: res.critMax, dice: res.dice }, assists: res.assistSpecs || [], ship: res.shipSpec, bonusMomentum: res.bonusMomentum });
     res.ev = ev;
     var nComp = ev.complications + (res.sac ? 1 : 0);
     while (res.comps.length < nComp) res.comps.push("open");
@@ -2366,11 +2394,65 @@ input.join { font-family: monospace; font-size: 11px; color: var(--cyan); }
       determination: t ? t.p.Determination : 0, kind: t ? t.p.Kind : "", perfect: res.perfect,
       ship: ev.ship ? { name: ev.ship.name, dice: ev.ship.dice.map(dv), successes: ev.ship.successes, rerouted: ev.ship.rerouted, counted: ev.helpersCount } : null,
       awards: finished ? [] : resultAwardOptions(res, t), awardsUsed: (res.awardsUsed || []).map(function (k) { return awardNamed(t, k); }),
-      spends: res.success && !res.sac ? SPENDS.map(function (x) { return { key: x.key, label: x.label, cost: x.cost, max: x.max || 0 }; }) : [],
+      spends: res.success && !res.sac ? SPENDS.filter(function (x) { return !x.extended || (res.extendedId && !res.xResult); }).map(function (x) { return { key: x.key, label: x.label, cost: x.cost, max: x.max || 0 }; }) : [],
+      extended: res.extendedId ? extendedView(res) : null, assistsUsed: (res.assistSpecs || []).map(function (a) { return a.name; }),
       allies: res.success && !res.sac ? allies(res) : []
     };
     if (finished) { v.banked = res.banked || 0; v.lost = res.lost || 0; }
     return v;
+  }
+
+  /* ---------------- extended tasks (p.271): Impact and marking progress on Done ---------------- */
+  function findExtended(id) { return (S.lib.Extended || []).filter(function (x) { return x && x.id === id && !x.hidden; })[0] || null; }
+  function extendedImpactFor(res, x) {
+    var t = A.tok(res.tokenId), p = t ? t.p : {};
+    var charDept = num(p[res.dept], 0), shipDept = 0, shipName = "";
+    if (res.shipSpec && res.shipDept) {
+      var s = A.tok(res.shipId);
+      if (s) { shipDept = num(s.p[res.shipDept], 0); shipName = s.name + " " + res.shipDept; }
+    }
+    if (res.xUseShip === undefined) res.xUseShip = shipDept > charDept;
+    var dept = res.xUseShip && shipName ? shipDept : charDept;
+    var comps = res.comps.filter(function (c) { return c === "open"; }).length, bonus = num(x.bonusNext, 0);
+    var carr = res.dept === "Medicine" && (p.Awards || []).some(function (a) { return a.key === "CarringtonNominee" || a.key === "CarringtonWinner"; }) ? 1 : 0;
+    var parts = ["Department " + dept, "Resistance " + num(x.resistance, 0) + " (min 1)"];
+    if (res.extraProgress) parts.push("+" + res.extraProgress + " Additional Progress");
+    if (bonus) parts.push("+" + bonus + " breakthrough bonus");
+    if (carr) parts.push("+1 Carrington Award");
+    if (comps) parts.push("-" + comps + " complication" + (comps > 1 ? "s" : ""));
+    return { impact: R.extendedImpact(dept, x.resistance, num(res.extraProgress, 0), comps, bonus + carr), parts: parts,
+      charDept: charDept, shipDept: shipDept, shipName: shipName, useShip: !!(res.xUseShip && shipName) };
+  }
+  function extendedView(res) {
+    var x = findExtended(res.extendedId);
+    if (!x && !res.xResult) return { id: res.extendedId, name: res.xName || "Extended task", gone: true };
+    var base = x || { name: res.xName, track: res.xTrack, progress: res.xResult ? res.xResult.progress : 0 };
+    var v = { id: res.extendedId, name: base.name, track: num(base.track, 1), progress: num(base.progress, 0),
+      breakthroughs: base.breakthroughs ? R.breakthroughPoints(num(base.track, 1)) : [], result: res.xResult || null };
+    if (x && !res.xResult) {
+      var im = extendedImpactFor(res, x);
+      v.impact = im.impact; v.parts = im.parts; v.charDept = im.charDept; v.shipDept = im.shipDept; v.shipName = im.shipName; v.useShip = im.useShip;
+    }
+    return v;
+  }
+  // Done on a success (or Succeed at Cost, p.259) marks the track, re-read first so others' progress counts.
+  function markExtended(res) {
+    if (!res.extendedId || !res.success || res.xResult) return Promise.resolve([]);
+    return A.refreshPools().then(function () {
+      var x = findExtended(res.extendedId);
+      if (!x || x.done) { res.xResult = { skipped: true }; return []; }
+      var im = extendedImpactFor(res, x), adv = R.advanceTrack(x.track, x.progress, im.impact);
+      var rows = [esc(res.name) + " marks <b>" + adv.marked + "</b> space" + (adv.marked === 1 ? "" : "s") + ": " + adv.progress + " / " + x.track];
+      var bts = [];
+      if (x.breakthroughs) adv.crossed.forEach(function (n) { var b = "Breakthrough " + n + ": " + ((x.notes || [])[n - 1] || "the situation changes (GM describes)."); bts.push(b); rows.push("<b>" + esc(b) + "</b>"); });
+      if (adv.complete) rows.push('<font color="#1e7b34"><b>Extended task complete.</b></font>');
+      return A.patchExtended(x.id, { progress: adv.progress, done: adv.complete, bonusNext: 0,
+        log: (x.log || []).concat([res.name + ": +" + adv.marked + " (" + adv.progress + "/" + x.track + ")"]).slice(-12) }).then(function () {
+        res.xResult = { marked: adv.marked, progress: adv.progress, breakthroughs: bts, complete: !!adv.complete };
+        res.xName = x.name; res.xTrack = x.track;
+        return [A.chat(A.card(x.name, "extended task", rows, "#6fa8ff"))];
+      });
+    });
   }
   // Legion of Honor: +2 bonus Momentum on a success, or ignore a complication. Medal of Honor: +2 on a success, once per task.
   function resultAwardOptions(res, t) { return t ? Ops.resultAwards(t.p, S.lib.Mission, res) : []; }
@@ -2385,7 +2467,9 @@ input.join { font-family: monospace; font-size: 11px; color: var(--cyan); }
       (res.compRange > 1 ? " &middot; complications " + R.complicationFloor(res.compRange) + "-20" : ""));
     rows.push(A.diceHtml(ev.leaderDice, res.name) + (res.perfect ? ' <font size="-1">(Determination: one die set to 1)</font>' : ""));
     if (res.awardsUsed && res.awardsUsed.length) rows.push("Award: " + esc(res.awardsUsed.map(function (k) { return awardNamed(A.tok(res.tokenId), k); }).join(", ")));
+    (ev.assists || []).forEach(function (g) { rows.push(A.diceHtml(g.dice, g.name + " (assist)")); });
     if (ev.ship) rows.push(A.diceHtml(ev.ship.dice, ev.ship.name) + (ev.ship.rerouted ? ' <font size="-1">(Reserve Power: counts as a 1, complications doubled)</font>' : ""));
+    if (res.extendedId) rows.push('<font size="-1">Toward extended task: ' + esc(res.xName) + "</font>");
     if (ev.ship && !ev.helpersCount) rows.push("<i>Leader scored no successes, so the ship's assist doesn't count.</i>");
     var extras = [];
     if (res.bonusDice) extras.push(res.bonusDice + " bonus d20 (free)");
@@ -2431,6 +2515,9 @@ input.join { font-family: monospace; font-size: 11px; color: var(--cyan); }
       sh = { ship: ship, system: sys, dept: sdept, tn: ship.p[sys] + ship.p[sdept], critMax: Math.max(1, ship.p[sdept]),
         rerouted: ship.p.ReroutedSystem === sys, name: ship.name + " " + sys + "+" + sdept };
     }
+    // Toward an extended task (Remote 0.9.0): the player page picks one from the snapshot.
+    var xid = String(cmd.extendedId || ""), xt = xid ? findExtended(xid) : null;
+    if (xid && (!xt || xt.done || xt.kind === "consequence")) throw new Error("That extended task is finished or gone. Pick another, or none.");
     // A new roll closes any roll this connection left open (its Momentum is saved).
     var before = X.open[cid] ? finishOpen(cid, "started another roll") : Promise.resolve();
     return before.then(function () { return A.refreshPools(); }).then(function () {
@@ -2440,8 +2527,13 @@ input.join { font-family: monospace; font-size: 11px; color: var(--cyan); }
       if (!payThreat && cost > S.lib.Momentum) throw new Error("Not enough Momentum in the pool (" + S.lib.Momentum + ") to buy " + buy + " dice (" + cost + " Momentum" + (bonusDice && !freeCheap ? ", as the free bonus dice use the cheapest slots" : "") + "). Pay with Threat instead.");
       var mx = R.stressMax(p), fatigued = mx > 0 && p.Stress >= mx;
       var surgeons = awardsAsked.indexOf("SurgeonsDecoration") >= 0;
-      var dif = Ops.taskDifficulty({ base: R.clamp(num(cmd.difficulty, 1), 0, 5), persistent: S.lib.DiffPersistent, oneTime: S.lib.DiffOneTime,
+      // An opposed Difficulty set by someone's roll is this task's base Difficulty, as in the window (p.264).
+      var opp = cmd.useOpposed !== false && A.opposedFor(S.lib.Opposed, t.id) ? S.lib.Opposed : null;
+      var base = opp ? R.clamp(num(opp.value, 0), 0, 9) : R.clamp(num(cmd.difficulty, 1), 0, 5);
+      var dif = Ops.taskDifficulty({ base: base, baseLabel: opp ? "Opposed " + base + " (" + (opp.fromName || "?") + ")" : "", persistent: S.lib.DiffPersistent, oneTime: S.lib.DiffOneTime,
         useMods: cmd.useMods !== false, fatigued: fatigued, surgeons: surgeons });
+      // Assists other players banked for this character (from their windows) join the roll.
+      var assists = ((S.lib.Assists || {})[t.id] || []).map(function (a) { return { id: a.id, name: a.fromName || "Assist", tn: num(a.tn, 0), critMax: num(a.critMax, 1), dice: (a.dice || []).map(function (d) { return num(d, 20); }) }; });
       if (surgeons && !dif.surgeonsApplied) throw new Error("The Surgeons\u2019 Decoration can't lower a Difficulty of " + dif.total + " (minimum 1).");
       var total = dif.total, parts = dif.parts, usedOneTime = dif.oneTimeUsed;
       var n = Math.min(R.MAX_DICE, 2 + bonusDice + buy), rollN = perfect ? n - 1 : n;
@@ -2459,12 +2551,17 @@ input.join { font-family: monospace; font-size: 11px; color: var(--cyan); }
           difficulty: total, parts: parts, compRange: compRange, dice: dice, perfect: perfect, bonusDice: bonusDice,
           buy: buy, cost: cost, payThreat: payThreat, bonusMomentum: bonusMomentum, label: String(cmd.label || "").slice(0, 80),
           shipSpec: sh ? { name: sh.name, tn: sh.tn, critMax: sh.critMax, dice: [sh.rerouted ? 1 : vals[rollN]], rerouted: sh.rerouted } : null,
+          shipId: sh ? sh.ship.id : "", shipDept: sh ? sh.dept : "",
+          assistSpecs: assists, opposed: opp ? { value: num(opp.value, 0), fromName: opp.fromName || "", fromId: opp.fromId || "" } : null,
+          extendedId: xt ? xt.id : "", xName: xt ? xt.name : "", xTrack: xt ? num(xt.track, 1) : 0, extraProgress: 0,
           comps: [], sac: false, spentLog: [], rollLeft: 0, bonusLeft: 0, stressBy: {}
         };
         evalOpen(res);
         touch(res);
         var jobs = [];
         if (usedOneTime) jobs.push(A.saveLib({ DiffOneTime: { value: 0, reason: "" } }));
+        if (opp) jobs.push(A.saveLib({ Opposed: null }));
+        if (assists.length) { var used = {}; used[t.id] = assists.map(function (a) { return a.id; }); jobs.push(A.changeAssists(null, used)); }
         // Mark the awards used, one at a time, with the Determination change in the same save.
         var tokenCh = perfect ? { Determination: Math.max(0, p.Determination - 1) } : null;
         if (awardsAsked.length) {
@@ -2490,7 +2587,8 @@ input.join { font-family: monospace; font-size: 11px; color: var(--cyan); }
     var res = X.open[cid];
     if (!res) return Promise.resolve(null);
     delete X.open[cid];
-    var bank = res.rollLeft > 0 ? A.addPools(res.rollLeft, 0) : Promise.resolve(null);
+    var marked = markExtended(res).catch(function (e) { res.xResult = { skipped: true, error: String(e && e.message || e) }; return []; });
+    var bank = marked.then(function () { return res.rollLeft > 0 ? A.addPools(res.rollLeft, 0) : null; });
     return bank.then(function (pool) {
       res.banked = pool ? num(pool.dMomentum, 0) : 0; res.lost = Math.max(0, res.rollLeft - res.banked);
       var rows = Ops.outcomeRows({ spentLog: res.spentLog, rollLeft: res.rollLeft, banked: res.banked, bonusLeft: res.bonusLeft, comps: res.comps }, esc), jobs = [];
@@ -2515,6 +2613,13 @@ input.join { font-family: monospace; font-size: 11px; color: var(--cyan); }
     };
 
     if (act === "finish") return finishOpen(cid, "");
+
+    // Use the ship's department for an extended task's Impact instead of the character's (p.271).
+    if (act === "xship") {
+      if (!res.extendedId) throw new Error("This roll isn't toward an extended task.");
+      res.xUseShip = !!cmd.value;
+      return done(null);
+    }
 
     if (act === "reroll") {
       if (!canReroll(res)) throw new Error("Re-roll first, before spending Momentum, avoiding or ignoring a complication, or using an award.");
@@ -2571,6 +2676,7 @@ input.join { font-family: monospace; font-size: 11px; color: var(--cyan); }
       if (!res.success || res.sac) throw new Error("Momentum can only be spent on a success.");
       var sp = SPENDS.filter(function (x) { return x.key === cmd.key; })[0];
       if (!sp) throw new Error("Unknown Momentum spend.");
+      if (sp.extended && (!res.extendedId || res.xResult)) throw new Error("Additional Progress is for a roll toward an extended task.");
       var target = null;
       if (sp.key === "stress") {
         target = A.tok(String(cmd.target || ""));
@@ -2589,6 +2695,7 @@ input.join { font-family: monospace; font-size: 11px; color: var(--cyan); }
         var what = sp.label + (target ? " (" + target.name + ")" : "");
         res.spentLog.push(what + " (" + sp.cost + ")");
         var jobs = [];
+        if (sp.key === "progress") res.extraProgress = num(res.extraProgress, 0) + 1;
         if (target) {
           if (!res.stressBy) res.stressBy = {};
           res.stressBy[target.id] = stressGiven(res, target.id) + 1;
@@ -2674,7 +2781,89 @@ input.join { font-family: monospace; font-size: 11px; color: var(--cyan); }
     });
   }
 
-  var RUNNERS = { roll: runRoll, rollAction: runRollAction, stress: runStress, determination: runDetermination, chat: runChat, award: runAward, hit: runHit };
+  /* ---------------- actions from the player page's Actions tab (Remote 0.9.0) ---------------- */
+  function actionById(id) { return ((D && D.ACTIONS) || []).filter(function (a) { return a.id === id; })[0] || null; }
+  function talentHeld(t, name) { var n = name.toLowerCase(); return (t.p.Talents || []).some(function (x) { return String(x).toLowerCase().indexOf(n) === 0; }); }
+  var SHIP_EFFECTS = { attackPattern: "Attack Pattern", evasive: "Evasive Action", defensiveFire: "Defensive Fire", modulate: "Shields modulated (+2 Resistance)",
+    calibrateWeapons: "Weapons calibrated (+1 damage)", targetingSolution: "Targeting Solution", calibrateSensors: "Sensors calibrated" };
+  function playersShip() {
+    var s = A.activeShip();
+    if (!s || !s.isShip || s.p.CrewQuality) throw new Error("No active ship. Ask the GM to make the players' ship active.");
+    return s;
+  }
+  // Non-roll actions: ship effects (p.302-306), Reroute Power, shields and weapons, or a post to chat. Rolled actions are
+  // rolled from the Roll card; an assist or opposed roll can be announced.
+  function runAction(cid, cmd) {
+    var t = charFor(cid, cmd), a = actionById(String(cmd.actionId || ""));
+    if (!a) throw new Error("That action isn't in the list.");
+    var who = t.name, line = a.desc || "", work = Promise.resolve();
+    if (a.roll) {
+      if (!cmd.announce) throw new Error("Roll " + a.name + " from the Roll card.");
+      line = who + " will roll " + a.name + (a.mode === "assist" ? " to assist" : a.mode === "opposed" ? " to set a Difficulty" : "") + ".";
+    } else if (SHIP_EFFECTS[a.effect]) {
+      var ship = playersShip(), eff = a.effect;
+      work = A.refreshTokens([ship]).then(function () {
+        var has = function (k) { return (ship.p.Effects || []).some(function (e) { return e.key === k; }); };
+        if (eff === "evasive" && has("defensiveFire")) throw new Error("Can't take Evasive Action while Defensive Fire is active.");
+        if (eff === "defensiveFire" && has("evasive")) throw new Error("Can't use Defensive Fire while Evasive Action is active.");
+        if (eff === "modulate" && num(ship.p.Shields, 0) <= 0) throw new Error("Can't modulate shields at 0.");
+        var e = { key: eff, label: SHIP_EFFECTS[eff], by: who };
+        if (eff === "attackPattern" && talentHeld(t, "Attack Run")) e.attackRun = 1;   // p.143
+        return A.saveToken(ship, { Effects: (ship.p.Effects || []).filter(function (x) { return x.key !== eff; }).concat([e]) });
+      });
+      line = ship.name + ": " + SHIP_EFFECTS[eff] + " until " + who + "'s next turn.";
+    } else if (a.effect === "reroute") {
+      var s2 = playersShip(), sys = String(cmd.system || "");
+      if (R.SYSTEMS.indexOf(sys) < 0) throw new Error("Pick a system to reroute power to.");
+      work = A.refreshTokens([s2]).then(function () {
+        if (!num(s2.p.ReservePower, 0)) throw new Error(s2.name + " has no Reserve Power. Use Regain Power first.");
+        return A.saveToken(s2, { ReservePower: 0, ReroutedSystem: sys });
+      });
+      line = s2.name + ": Reserve Power rerouted to " + sys + ". Its next assist die counts as a 1, but every complication on that task counts double.";
+    } else if (a.effect === "prepareTactical") {
+      var s3 = playersShip(), opt = String(cmd.option || "");
+      var said = { raiseShields: "shields raised", lowerShields: "shields lowered", arm: "weapons armed", disarm: "weapons disarmed" }[opt];
+      if (!said) throw new Error("Pick shields or weapons.");
+      work = A.refreshTokens([s3]).then(function () {
+        // p.305: lowered shields have a maximum of 0; raised again they return to the total they had, or to full.
+        var q = s3.p, ch;
+        if (opt === "lowerShields") ch = { ShieldsRaised: 0, Shields: 0, ShieldsLowered: q.Shields };
+        else if (opt === "raiseShields") {
+          var full = R.shieldsMax(Object.assign({}, q, { ShieldsRaised: 1 })), kept = num(q.ShieldsLowered, null);
+          ch = { ShieldsRaised: 1, Shields: kept === null ? full : R.clamp(kept, 0, full), ShieldsLowered: "" };
+        } else ch = { WeaponsArmed: opt === "arm" ? 1 : 0 };
+        return A.saveToken(s3, ch);
+      });
+      line = s3.name + ": " + said + ".";
+    }
+    return work.then(function () {
+      logLine(connName(cid) + ": " + who + ": " + a.name);
+      return A.chat(A.card(who + ": " + a.name, (a.type || "") + " action", [esc(line)], "#b69ae0"));
+    }).then(function () { return { action: a.name }; });
+  }
+
+  // The actions list the player page shows. The relay keeps it, and pages fetch it again only when its version changes.
+  var CATALOG_FIELDS = ["id", "group", "type", "name", "roll", "attr", "dept", "diff", "diffNote", "mode", "effect", "weaponKind", "ship", "needs", "threat", "cost", "desc"];
+  var catalogCache = null;
+  function catalog() {
+    if (catalogCache) return catalogCache;
+    var actions = ((D && D.ACTIONS) || []).map(function (a) {
+      var o = {};
+      CATALOG_FIELDS.forEach(function (k) { if (a[k] !== undefined && a[k] !== null) o[k] = a[k]; });
+      return o;
+    });
+    var cat = { groups: ((D && D.GROUPS) || []).slice(), spendGroups: ["Momentum Spends", "Threat Spends"], actions: actions,
+      momentumSpends: (D && D.MOMENTUM_SPENDS) || [], threatSpends: (D && D.THREAT_SPENDS) || [], systems: R.SYSTEMS };
+    var s = JSON.stringify(cat), hsh = 0;
+    for (var i = 0; i < s.length; i++) hsh = (hsh * 31 + s.charCodeAt(i)) | 0;
+    cat.version = A.VERSION + "-" + (hsh >>> 0).toString(36);
+    catalogCache = cat;
+    return cat;
+  }
+  A.remoteCatalog = catalog;
+  X.needCatalog = true;
+
+  var RUNNERS = { roll: runRoll, rollAction: runRollAction, action: runAction, stress: runStress, determination: runDetermination, chat: runChat, award: runAward, hit: runHit };
   A.remoteRunners = RUNNERS;
   A.remoteSnapshot = snapshotFor;
 
@@ -2718,8 +2907,10 @@ input.join { font-family: monospace; font-size: 11px; color: var(--cyan); }
       results = X.results.splice(0, X.results.length);
       snaps = changedSnapshots(false);
       usedKey = X.cfg.gmKey;
-      return relay({ action: "gm.sync", campaign: X.cfg.campaign, gmKey: usedKey, results: results, snapshots: snaps || {} });
+      return relay({ action: "gm.sync", campaign: X.cfg.campaign, gmKey: usedKey, results: results, snapshots: snaps || {},
+        catalog: X.needCatalog ? catalog() : undefined });
     }).then(function (res) {
+      X.needCatalog = String(res.catalogVersion || "") !== catalog().version;
       X.conns = res.connections || [];
       X.serverNow = res.now || 0;
       X.campaignName = res.name || "";
