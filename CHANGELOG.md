@@ -1,5 +1,25 @@
 # Changelog
 
+## Core 1.12.0 / Remote 0.9.3
+
+Challenges and time pressure.
+
+### Challenges (Core Rulebook p.268)
+- **Extended tab → Create:** a new kind, **Challenge (key tasks)**. List its key tasks, one per line, and give it a Difficulty.
+- **Roll toward this** on a challenge: a success completes one key task, picked on the result card (the first one still open, unless you choose another). There's no Impact and no Additional Progress.
+- When every key task is done, the challenge is complete. The GM can tick key tasks by hand on its card.
+
+### Time pressure (pp.269-270)
+- An extended task or a challenge can have a **time limit**: how many intervals there are (minutes, rounds, hours: you name the interval) and how many each task takes (2 by default).
+- The result card says how long the task takes and how much time is left. **Done** records the time, on a failure too.
+- On a success, **Faster** (2 Momentum) takes 1 interval off, to a minimum of 1. On a failure, **Cut losses** adds 2 Threat to take 1 interval off (an NPC spends the 2 Threat).
+- Complications can add an interval each. By default those on a challenge or a failure do; on a successful extended task they reduce Impact as before, and you choose how many do which.
+- The item's card shows the time used and left, with **Out of time** once it runs out. The GM can change the time used and the limit there. Running out has whatever consequences you set out beforehand: the add-on only says so.
+
+### Remote add-on (0.9.3) and player page
+- Players can roll toward a challenge from the phone and pick its key task. The roll card and result show the time a task takes and what's left, with **Faster** on a success and **Cut losses** on a failure. Done records the key task and the time, as in the window.
+- Works with STA 2E 1.10.0 or newer, as before. An older remote add-on lists a challenge as an ordinary extended task, so update both together.
+
 ## Core 1.11.0 / Remote 0.9.2
 
 NPCs: Personal Threat and allies, and a turn tracker.

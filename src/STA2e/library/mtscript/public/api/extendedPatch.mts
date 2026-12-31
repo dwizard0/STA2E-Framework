@@ -1,4 +1,4 @@
-[h: "STA2e API: change one extended task or consequence. Args: id and patch (fields to set); or, for the GM, create (a whole new item) or remove (1, with id). The list is read in the same call, so changes made to other items at the same time are kept. Players may change only progress, done, bonusNext and log, and only on items that aren't hidden. Returns ok, found, refused (what a player may not do) and the list, without hidden items for players."]
+[h: "STA2e API: change one extended task or consequence. Args: id and patch (fields to set); or, for the GM, create (a whole new item) or remove (1, with id). The list is read in the same call, so changes made to other items at the same time are kept. Players may change only progress, done, bonusNext, log, timeUsed and keyTasks (a roll's progress, time and key task), and only on items that aren't hidden. Returns ok, found, refused (what a player may not do) and the list, without hidden items for players."]
 [h: ns = "lib:net.wizardsgate.sta2e"]
 [h: req = macro.args]
 [h: id = json.get(req, "id")]
@@ -10,7 +10,7 @@
 [h: remove = if(isNumber(remove), remove, 0)]
 [h: remove = if(remove == 1, 1, 0)]
 [h: gm = isGM()]
-[h: playerFields = json.append("[]", "progress", "done", "bonusNext", "log")]
+[h: playerFields = json.append("[]", "progress", "done", "bonusNext", "log", "timeUsed", "keyTasks")]
 [h: refused = "[]"]
 [h: fields = json.fields(patch, "json")]
 [h, foreach(f, fields), code: {

@@ -39,3 +39,5 @@ step gm t12-gm; step pl t12-pl; step gm t12-gm2
 step gm t13-gm
 # Personal Threat, allied NPCs and the turn tracker (1.11.0)
 step gm t14-gm; step gm t15-gm
+# Challenges and time limits (1.12.0)
+step gm t16-gm; step pl t16-pl; step gm t16-gm2

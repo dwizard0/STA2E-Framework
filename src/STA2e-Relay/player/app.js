@@ -69,7 +69,7 @@
   function resetRoll() {
     var r = S.roll;
     r.attr = ""; r.dept = ""; r.focus = ""; r.buy = 0; r.perfect = false; r.label = "";
-    r.compRange = 1; r.bonusDice = 0; r.bonusMomentum = 0; r.shipDept = ""; r.extendedId = "";
+    r.compRange = 1; r.bonusDice = 0; r.bonusMomentum = 0; r.shipDept = ""; r.extendedId = ""; r.keyTask = -1;
     r.actionId = ""; r.attack = null;
   }
 
@@ -426,11 +426,12 @@
     if (r.extendedId && !xs.some(function (x) { return x.id === r.extendedId; })) r.extendedId = "";
     if (xs.length) {
       var xsel = h("select", null, [h("option", { value: "" }, "\u2014 none \u2014")].concat(xs.map(function (x) {
-        var o = h("option", { value: x.id }, x.name + " (" + x.progress + "/" + x.track + ", Diff " + x.difficulty + ")");
+        var o = h("option", { value: x.id }, x.name + " (" + (x.kind === "challenge" ? keysLeft(x) + " key task" + (keysLeft(x) === 1 ? "" : "s") + " left" : x.progress + "/" + x.track) +
+          ", Diff " + x.difficulty + (x.time ? ", " + plural(x.time.left, x.time.interval) + " left" : "") + ")");
         if (x.id === r.extendedId) o.selected = true; return o;
       })));
       xsel.addEventListener("change", function () {
-        r.extendedId = xsel.value;
+        r.extendedId = xsel.value; r.keyTask = -1;
         var x = xs.filter(function (y) { return y.id === r.extendedId; })[0];
         if (x) {
           r.difficulty = x.difficulty;
@@ -438,9 +439,20 @@
         }
         render();
       });
-      card.appendChild(h("label", { class: "field" }, "Toward extended task", xsel));
+      card.appendChild(h("label", { class: "field" }, "Toward extended task or challenge", xsel));
       var xcur = xs.filter(function (y) { return y.id === r.extendedId; })[0];
-      if (xcur) card.appendChild(h("div", { class: "sub" }, "Resistance " + xcur.resistance + ". On a success, Done marks your department \u2212 Resistance (at least 1) on its track."));
+      if (xcur && xcur.kind === "challenge") {
+        // Each success completes one key task; all of them complete the challenge (p.268).
+        var kopen = (xcur.keyTasks || []).map(function (k, i) { return { name: k.name, i: i, done: k.done }; }).filter(function (k) { return !k.done; });
+        if (!kopen.some(function (k) { return k.i === r.keyTask; })) r.keyTask = kopen.length ? kopen[0].i : -1;
+        var ksel = h("select", null, kopen.map(function (k) { var o = h("option", { value: String(k.i) }, k.name); if (k.i === r.keyTask) o.selected = true; return o; }));
+        ksel.addEventListener("change", function () { r.keyTask = Number(ksel.value); });
+        card.appendChild(h("label", { class: "field" }, "Key task", ksel));
+        var kdone = (xcur.keyTasks || []).filter(function (k) { return k.done; }).map(function (k) { return k.name; }).join(", ");
+        card.appendChild(h("div", { class: "sub" }, "A success completes this key task. Already done: " + (kdone || "none") + "."));
+      } else if (xcur) card.appendChild(h("div", { class: "sub" }, "Resistance " + xcur.resistance + ". On a success, Done marks your department \u2212 Resistance (at least 1) on its track."));
+      if (xcur && xcur.time) card.appendChild(h("div", { class: "sub" }, "Time: " + plural(xcur.time.left, xcur.time.interval) + " of " + xcur.time.limit + " left. This task takes " +
+        plural(xcur.time.perTask, xcur.time.interval) + "; complications can add more."));
     }
     var m = snap.mods || {};
     var modText = [];
@@ -493,11 +505,11 @@
     card.appendChild(h("button", { class: "btn primary big", disabled: !ready || busy || !S.gmOnline ? true : null, onclick: function () {
       send({ type: "roll", tokenId: c.id, attr: r.attr, dept: r.dept, focus: r.focus, difficulty: r.difficulty, buy: r.buy,
         pay: r.pay, perfect: r.perfect, useMods: r.useMods, label: r.label,
-        compRange: r.compRange, bonusDice: r.bonusDice, bonusMomentum: r.bonusMomentum, extendedId: r.extendedId || "", useOpposed: r.useOpposed !== false,
+        compRange: r.compRange, bonusDice: r.bonusDice, bonusMomentum: r.bonusMomentum, extendedId: r.extendedId || "", keyTask: r.extendedId ? r.keyTask : -1, useOpposed: r.useOpposed !== false,
         actionId: r.attack ? r.actionId : "", atk: r.attack ? { target: r.attack.target, weapon: r.attack.weapon, injury: r.attack.injury } : null,
         awards: rollAwardChoices(c, r).filter(function (x) { return S.rollAwards[x.key]; }).map(function (x) { return x.key; }),
         ship: r.ship && snap.ship ? { id: snap.ship.id, system: r.shipSystem, dept: r.shipDept || r.dept } : null });
-      r.perfect = false; r.buy = 0; r.label = ""; r.bonusDice = 0; r.bonusMomentum = 0; r.compRange = 1; r.extendedId = ""; r.useOpposed = undefined; r.attack = null; r.actionId = ""; S.rollAwards = {};
+      r.perfect = false; r.buy = 0; r.label = ""; r.bonusDice = 0; r.bonusMomentum = 0; r.compRange = 1; r.extendedId = ""; r.keyTask = -1; r.useOpposed = undefined; r.attack = null; r.actionId = ""; S.rollAwards = {};
     } }, busy ? "Rolling… waiting for the GM's MapTool" : !S.gmOnline ? "The GM's MapTool isn't connected" :
       ready ? "Roll " + (2 + r.bonusDice + r.buy) + "d20" + (r.ship && snap.ship ? " + ship" : "") + " · TN " + tn +
         (r.focus ? " · crit 1–" + (S.rollAwards.StarCross ? 2 : 1) * c.depts[r.dept] : "") : "Pick an attribute and a department"));
@@ -675,28 +687,76 @@
     return bar;
   }
   function marksNow(xt) { return xt && !xt.gone && typeof xt.impact === "number" ? Math.min(xt.impact, Math.max(0, xt.track - xt.progress)) : 0; }
+  function plural(n, word) { return n + " " + (word || "interval") + (n === 1 ? "" : "s"); }
+  function keysLeft(x) { return (x.keyTasks || []).filter(function (k) { return !k.done; }).length; }
   function doneLabel(x) {
-    var parts = [];
-    if (x.extended && x.success && !x.extended.gone) { var m = marksNow(x.extended); parts.push("mark " + m + " space" + (m === 1 ? "" : "s")); }
+    var parts = [], xt = x.extended;
+    if (xt && x.success && !xt.gone && !xt.result) {
+      if (xt.kind === "challenge") { var kt = (xt.keyTasks || [])[xt.keyTask]; if (kt) parts.push("complete " + kt.name); }
+      else { var m = marksNow(xt); parts.push("mark " + m + " space" + (m === 1 ? "" : "s")); }
+    }
+    if (xt && xt.time && !xt.gone && !xt.result) parts.push("record " + plural(xt.time.took, xt.time.interval));
     if (x.rollLeft > 0) parts.push("save " + x.rollLeft + " Momentum");
     return parts.length ? "Done: " + parts.join(", ") : "Done";
   }
+  // Time under a limit (Remote 0.9.3): what this task takes and what's left; a failure can cut its losses (p.270).
+  function timeRows(box, x, xt, live, busy) {
+    var tm = xt.time;
+    if (!tm) return;
+    box.appendChild(h("div", { class: "row" }, h("b", { class: "grow" }, "Time: this task takes " + plural(tm.took, tm.interval)),
+      h("span", { class: "sub" }, plural(tm.left, tm.interval) + " of " + tm.limit + " left" + (tm.left - tm.took <= 0 ? ": that runs out the time" : ""))));
+    if (tm.comps) box.appendChild(h("div", { class: "sub" }, tm.comps + " complication" + (tm.comps === 1 ? " adds" : "s add") + " time."));
+    if (live && !x.success && tm.canCut) box.appendChild(h("div", { class: "row" }, h("span", { class: "sub grow" }, "Add 2 Threat to cut your losses: 1 " + tm.interval + " less."),
+      h("button", { class: "btn small", disabled: busy ? true : null, onclick: function () { rollAct(x, "cutLosses"); } }, "Cut losses (+2 Threat)")));
+  }
+  function challengeBox(x, live, busy) {
+    var xt = x.extended, res = xt.result;
+    var box = h("div", { class: "xbox-card" }, h("div", { class: "row" }, h("b", { class: "grow" }, "Challenge: " + xt.name),
+      h("span", { class: "sub" }, keysLeft(xt) + " of " + (xt.keyTasks || []).length + " key tasks left")));
+    (xt.keyTasks || []).forEach(function (k) { box.appendChild(h("div", { class: "sub" }, (k.done ? "\u2713 " : "\u2022 ") + k.name)); });
+    if (res && (res.keyTask || res.took !== undefined)) {
+      if (res.keyTask) box.appendChild(h("div", null, "Completed " + res.keyTask + "."));
+      if (res.took !== undefined) box.appendChild(h("div", null, "Took " + plural(res.took, res.interval) + "; " + plural(res.timeLeft, res.interval) + " left."));
+      if (res.complete) box.appendChild(h("div", { class: "chip ok" }, "Challenge complete"));
+      if (res.outOfTime) box.appendChild(h("div", { class: "note" }, res.complete ? "Complete, but past the time limit." : "Out of time."));
+      return box;
+    }
+    if (res && res.skipped) { box.appendChild(h("div", { class: "sub" }, "Nothing recorded: the challenge was already complete or removed.")); return box; }
+    if (xt.gone) { box.appendChild(h("div", { class: "sub" }, "The GM removed or finished this challenge.")); return box; }
+    if (!live) return box;
+    var open = (xt.keyTasks || []).map(function (k, i) { return { name: k.name, i: i, done: k.done }; }).filter(function (k) { return !k.done; });
+    if (x.success && open.length) {
+      var ksel = h("select", { disabled: busy ? true : null }, open.map(function (k) { var o = h("option", { value: String(k.i) }, k.name); if (k.i === xt.keyTask) o.selected = true; return o; }));
+      ksel.addEventListener("change", function () { rollAct(x, "keyTask", { value: Number(ksel.value) }); });
+      box.appendChild(h("label", { class: "field" }, "Key task this success completes", ksel));
+    } else if (!x.success) box.appendChild(h("div", { class: "sub" }, "No key task unless the task succeeds (Succeed at Cost counts)."));
+    timeRows(box, x, xt, live, busy);
+    return box;
+  }
   function extendedBox(x, live, busy) {
     var xt = x.extended, res = xt.result;
+    if (xt.kind === "challenge") return challengeBox(x, live, busy);
     var box = h("div", { class: "xbox-card" },
       h("div", { class: "row" }, h("b", { class: "grow" }, "Extended task: " + xt.name),
         h("span", { class: "sub" }, (res && res.progress !== undefined ? res.progress : xt.progress) + " / " + xt.track)),
       trackBar(xt.track, res && res.progress !== undefined ? res.progress : xt.progress, xt.breakthroughs));
-    if (res && res.marked !== undefined) {
-      box.appendChild(h("div", null, "Marked " + res.marked + " space" + (res.marked === 1 ? "" : "s") + "."));
+    if (res && (res.marked !== undefined || res.took !== undefined)) {
+      if (res.marked !== undefined) box.appendChild(h("div", null, "Marked " + res.marked + " space" + (res.marked === 1 ? "" : "s") + "."));
       (res.breakthroughs || []).forEach(function (b) { box.appendChild(h("div", { class: "note" }, b)); });
+      if (res.took !== undefined) box.appendChild(h("div", null, "Took " + plural(res.took, res.interval) + "; " + plural(res.timeLeft, res.interval) + " left."));
       if (res.complete) box.appendChild(h("div", { class: "chip ok" }, "Extended task complete"));
+      if (res.outOfTime) box.appendChild(h("div", { class: "note" }, res.complete ? "Complete, but past the time limit." : "Out of time."));
       return box;
     }
     if (res && res.skipped) { box.appendChild(h("div", { class: "sub" }, "No progress marked: the task was already complete or removed.")); return box; }
     if (xt.gone) { box.appendChild(h("div", { class: "sub" }, "The GM removed or finished this extended task.")); return box; }
-    if (!x.success) { box.appendChild(h("div", { class: "sub" }, live ? "No progress unless the task succeeds (Succeed at Cost counts)." : "No progress: the task failed.")); return box; }
+    if (!x.success) {
+      box.appendChild(h("div", { class: "sub" }, live ? "No progress unless the task succeeds (Succeed at Cost counts)." : "No progress: the task failed."));
+      timeRows(box, x, xt, live, busy);
+      return box;
+    }
     if (!live) return box;
+    timeRows(box, x, xt, live, busy);
     box.appendChild(h("div", { class: "row" }, h("span", { class: "sub grow" }, (xt.parts || []).join(" \u00b7 ")),
       h("div", { class: "stat mom" }, h("span", { class: "k" }, "Impact"), h("b", null, String(xt.impact)))));
     if (xt.shipName) box.appendChild(h("label", { class: "check" },
