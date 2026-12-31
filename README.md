@@ -26,7 +26,7 @@ Built for MapTool 1.13 or newer. It's played in the author's sessions on current
 - **Starships:** shields with their shaken and breach thresholds, Resistance, weapons with damage worked out, breaches, critical damage and destruction, Shaken results, Reroute Power, Evasive Action and Attack Pattern, repairs, ramming.
 - **Extended tasks and consequences**, with breakthroughs and setbacks.
 - **Importing** characters and starships from the [STA character builder](https://sta.bcholmes.org/): drop its MapTool token export on the map and the window sets it up. Foundry VTT JSON works too.
-- **GM tools:** Start Mission, End Scene (with Dying and Stun Injuries checked first), Reputation rolls, Difficulty modifiers, settings for house rules, and a hover stat sheet on every STA2e token.
+- **GM tools:** Start Mission, End Scene (with Dying and Stun Injuries checked first), a turn tracker that ends "until your next turn" effects, Reputation rolls, Difficulty modifiers, settings for house rules, and a hover stat sheet on every STA2e token.
 
 | Character | Starship |
 | --- | --- |

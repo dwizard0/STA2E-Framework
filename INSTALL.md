@@ -62,10 +62,11 @@ The sheet updates whenever something changes through the STA 2E window. If you e
 ## 5. Start playing (GM)
 1. **Ship tab → Make active ship** for the players' ship.
 2. **GM tab → Start mission** sets Threat to 2 per PC, Momentum to 0, and everyone's Determination to 1.
-3. **End scene…** shows what it will do, then removes 1 Momentum and resets ship shields and Reserve Power. It warns about Dying characters and clears Stun Injuries from characters who are no longer Defeated.
-4. **At the end of a mission, GM tab → Mission end: Reputation rolls**: for each main character (the commanding officer first), tick the positive and negative influences and roll. Spend the Acclaim or Reprimands there; then **Start mission** begins the next one.
-5. **NPCs**: on a Notable or Major NPC's Character tab you'll see its **Personal Threat** (spent first on its own dice, complications and avoiding Injury; full again each scene) and an **Allied** box for NPCs on the players' side.
-6. **Extended tab**: create extended tasks (progress track, Difficulty, Resistance, breakthroughs) or consequences (trouble track, Impact, setbacks; can be hidden from players). **Roll toward this** sends a player to the Roll tab. After a success they press **Mark N spaces**. Impact is their department (or the ship's, if it assisted), minus Resistance, plus Additional Progress bought with Momentum.
+3. **Turns** (GM tab): in combat, start round 1 and mark each turn as it's taken. A character's Evasive Action, Attack Pattern, Defensive Fire or Modulate Shields ends when they take their next turn; **Next round** starts the next round.
+4. **End scene…** shows what it will do, then removes 1 Momentum and resets ship shields and Reserve Power. It warns about Dying characters and clears Stun Injuries from characters who are no longer Defeated.
+5. **At the end of a mission, GM tab → Mission end: Reputation rolls**: for each main character (the commanding officer first), tick the positive and negative influences and roll. Spend the Acclaim or Reprimands there; then **Start mission** begins the next one.
+6. **NPCs**: on a Notable or Major NPC's Character tab you'll see its **Personal Threat** (spent first on its own dice, complications and avoiding Injury; full again each scene) and an **Allied** box for NPCs on the players' side.
+7. **Extended tab**: create extended tasks (progress track, Difficulty, Resistance, breakthroughs) or consequences (trouble track, Impact, setbacks; can be hidden from players). **Roll toward this** sends a player to the Roll tab. After a success they press **Mark N spaces**. Impact is their department (or the ship's, if it assisted), minus Resistance, plus Additional Progress bought with Momentum.
 
 ## Who can change what
 - The GM can change everything.

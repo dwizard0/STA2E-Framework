@@ -1336,7 +1336,7 @@ input.join { font-family: monospace; font-size: 11px; color: var(--cyan); }
     "CrewSupport", "Power", "Kind", "Talents", "Traits", "Weapons", "ShipWeapons", "Values", "Focuses"];
   A.JSON_PROPS = { Focuses: [], Values: [], Talents: [], Injuries: [], Weapons: [], Traits: [], Breaches: {}, ShipWeapons: [], Effects: [],
     TalentInfo: {}, TraitInfo: {}, Awards: [], AwardUses: {} };
-  A.LIB_KEYS = ["Momentum", "Threat", "Assists", "DiffPersistent", "DiffOneTime", "Opposed", "ActiveShip", "Settings", "NpcAvoidUsed", "Extended", "Hits", "Mission", "RepRolls"];
+  A.LIB_KEYS = ["Momentum", "Threat", "Assists", "DiffPersistent", "DiffOneTime", "Opposed", "ActiveShip", "Settings", "NpcAvoidUsed", "Extended", "Hits", "Mission", "RepRolls", "Turns"];
   A.KINDS = ["Main", "Supporting", "Minor NPC", "Notable NPC", "Major NPC"];
 
   /* ---------------- MapTool bridge ---------------- */
@@ -1372,7 +1372,7 @@ input.join { font-family: monospace; font-size: 11px; color: var(--cyan); }
   var S = A.S = {
     ctx: { isGM: true, player: "", tokens: [], selected: [], impersonated: "" },
     lib: { Momentum: 0, Threat: 0, Assists: {}, DiffPersistent: { value: 0, reason: "" }, DiffOneTime: { value: 0, reason: "" },
-      Opposed: null, ActiveShip: null, Settings: {}, NpcAvoidUsed: {}, Extended: [], Hits: {}, Mission: 0, RepRolls: {} },
+      Opposed: null, ActiveShip: null, Settings: {}, NpcAvoidUsed: {}, Extended: [], Hits: {}, Mission: 0, RepRolls: {}, Turns: {} },
     tokens: {},      // id -> token model
     order: [],       // token ids in display order
     tab: "roll",
@@ -1591,6 +1591,9 @@ input.join { font-family: monospace; font-size: 11px; color: var(--cyan); }
     // This mission's Reputation rolls: {mission, rolls: {tokenId: result}, extra: {tokenId: {pos, neg}}}.
     L.RepRolls = asJson(raw.RepRolls, {});
     if (!L.RepRolls || typeof L.RepRolls !== "object" || Array.isArray(L.RepRolls)) L.RepRolls = {};
+    // The turn tracker: {round, acted: {tokenId: turns this round}}; round 0 = not tracking.
+    L.Turns = asJson(raw.Turns, {});
+    if (!L.Turns || typeof L.Turns !== "object" || Array.isArray(L.Turns)) L.Turns = {};
   };
 
   A.refreshPools = function () {

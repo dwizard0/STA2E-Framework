@@ -1328,7 +1328,7 @@ hr.sep { border: none; border-top: 1px solid var(--line); margin: 10px 0; }
     "CrewSupport", "Power", "Kind", "Talents", "Traits", "Weapons", "ShipWeapons", "Values", "Focuses"];
   A.JSON_PROPS = { Focuses: [], Values: [], Talents: [], Injuries: [], Weapons: [], Traits: [], Breaches: {}, ShipWeapons: [], Effects: [],
     TalentInfo: {}, TraitInfo: {}, Awards: [], AwardUses: {} };
-  A.LIB_KEYS = ["Momentum", "Threat", "Assists", "DiffPersistent", "DiffOneTime", "Opposed", "ActiveShip", "Settings", "NpcAvoidUsed", "Extended", "Hits", "Mission", "RepRolls"];
+  A.LIB_KEYS = ["Momentum", "Threat", "Assists", "DiffPersistent", "DiffOneTime", "Opposed", "ActiveShip", "Settings", "NpcAvoidUsed", "Extended", "Hits", "Mission", "RepRolls", "Turns"];
   A.KINDS = ["Main", "Supporting", "Minor NPC", "Notable NPC", "Major NPC"];
 
   /* ---------------- MapTool bridge ---------------- */
@@ -1364,7 +1364,7 @@ hr.sep { border: none; border-top: 1px solid var(--line); margin: 10px 0; }
   var S = A.S = {
     ctx: { isGM: true, player: "", tokens: [], selected: [], impersonated: "" },
     lib: { Momentum: 0, Threat: 0, Assists: {}, DiffPersistent: { value: 0, reason: "" }, DiffOneTime: { value: 0, reason: "" },
-      Opposed: null, ActiveShip: null, Settings: {}, NpcAvoidUsed: {}, Extended: [], Hits: {}, Mission: 0, RepRolls: {} },
+      Opposed: null, ActiveShip: null, Settings: {}, NpcAvoidUsed: {}, Extended: [], Hits: {}, Mission: 0, RepRolls: {}, Turns: {} },
     tokens: {},      // id -> token model
     order: [],       // token ids in display order
     tab: "roll",
@@ -1583,6 +1583,9 @@ hr.sep { border: none; border-top: 1px solid var(--line); margin: 10px 0; }
     // This mission's Reputation rolls: {mission, rolls: {tokenId: result}, extra: {tokenId: {pos, neg}}}.
     L.RepRolls = asJson(raw.RepRolls, {});
     if (!L.RepRolls || typeof L.RepRolls !== "object" || Array.isArray(L.RepRolls)) L.RepRolls = {};
+    // The turn tracker: {round, acted: {tokenId: turns this round}}; round 0 = not tracking.
+    L.Turns = asJson(raw.Turns, {});
+    if (!L.Turns || typeof L.Turns !== "object" || Array.isArray(L.Turns)) L.Turns = {};
   };
 
   A.refreshPools = function () {
@@ -5110,6 +5113,7 @@ hr.sep { border: none; border-top: 1px solid var(--line); margin: 10px 0; }
       h("div", { class: "row", style: "margin-top:8px" }, h("button", { class: "btn small" + (S.endScenePrep ? " primary" : ""), onclick: function () { S.endScenePrep = !S.endScenePrep; A.render(); } }, "End scene\u2026"),
         h("span", { class: "small muted" }, "-1 Momentum, ships' shields to max, Reserve Power restored, Regain attempts and ship effects cleared, one-time modifier, opposed rolls and banked assists cleared.")),
       S.endScenePrep ? endScenePanel() : null));
+    out.push(turnsCard());
     out.push(reputationCard());
 
     // difficulty modifiers
@@ -5233,6 +5237,64 @@ hr.sep { border: none; border-top: 1px solid var(--line); margin: 10px 0; }
     }).then(A.render).catch(A.fail);
   }
   A.endScene = endScene;
+
+  /* ---------------- the turn tracker (rounds and turns, pp.293-294) ---------------- */
+  // S.lib.Turns: { round, acted: {tokenId: turns taken this round} }. Effects that last "until your next turn"
+  // (Evasive Action, Attack Pattern, Defensive Fire, Modulate Shields, p.302-305) end when whoever took them takes
+  // their next turn. A ship with an NPC crew takes as many turns as its Scale (p.348); the players' ship takes none
+  // of its own (its crew do).
+  var UNTIL_NEXT_TURN = ["evasive", "attackPattern", "defensiveFire", "modulate"];
+  function turnState() {
+    var t = JSON.parse(JSON.stringify(S.lib.Turns || {}));
+    t.round = Math.max(0, num(t.round, 0)); t.acted = t.acted && typeof t.acted === "object" ? t.acted : {};
+    return t;
+  }
+  function turnsPerRound(t) { return t.isShip ? (t.p.CrewQuality ? Math.max(1, num(t.p.Scale, 1)) : 0) : 1; }
+  function turnsCard() {
+    var ts = turnState(), map = S.ctx.map;
+    var card = h("div", { class: "card" }, h("h3", null, "Turns", h("span", { class: "sub" }, ts.round ? "round " + ts.round + " · " + (map || "") : "not tracking")));
+    if (!ts.round) {
+      card.appendChild(h("div", { class: "row" }, h("button", { class: "btn small", onclick: A.oneAtATime(function () { return setTurns({ round: 1, acted: {} }, "Round 1 begins."); }) }, "Start round 1"),
+        h("span", { class: "small muted" }, "For combat or any scene played in rounds: mark each turn as it's taken. Effects that last until someone's next turn end when they take it.")));
+      return card;
+    }
+    var list = S.order.map(A.tok).filter(function (t) { return t && t.isSTA && (!map || t.map === map) && turnsPerRound(t) > 0; });
+    if (!list.length) card.appendChild(h("div", { class: "small muted" }, "No characters or NPC-crewed ships on this map."));
+    list.forEach(function (t) {
+      var per = turnsPerRound(t), done = num(ts.acted[t.id], 0), gmSide = A.paysAsNPC(t);
+      card.appendChild(h("div", { class: "row small", style: "margin-top:3px" },
+        h("span", { style: "min-width:170px" + (done >= per ? ";opacity:.55" : "") }, t.name + (num(t.p.Defeated, 0) ? " (Defeated)" : "")),
+        h("span", { class: "chip" + (gmSide ? "" : " ok") }, gmSide ? "GM" : "Players"),
+        h("span", null, done + " / " + per + (per > 1 ? " turns" : " turn")),
+        h("button", { class: "btn small", disabled: done >= per, onclick: A.oneAtATime(function () { return takeTurn(t); }) }, "Takes a turn")));
+    });
+    var waiting = list.filter(function (t) { return num(ts.acted[t.id], 0) < turnsPerRound(t) && !num(t.p.Defeated, 0); });
+    card.appendChild(h("div", { class: "row", style: "margin-top:8px" },
+      h("button", { class: "btn small" + (waiting.length ? "" : " primary"), onclick: A.oneAtATime(function () { return setTurns({ round: ts.round + 1, acted: {} }, "Round " + (ts.round + 1) + " begins."); }) }, "Next round"),
+      h("button", { class: "btn small", onclick: A.oneAtATime(function () { return setTurns({ round: 0, acted: {} }, ""); }) }, "Stop tracking"),
+      h("span", { class: "small muted" }, waiting.length ? waiting.length + " still to act. Turns alternate between the sides; Keep the Initiative (2 Momentum or Threat) gives the next turn to your own side (p.293)." : "Everyone has acted.")));
+    return card;
+  }
+  function setTurns(ts, say) {
+    return A.saveLib({ Turns: ts }).then(function () { return say ? A.chat(A.card("Turns", "", [A.esc(say)], "#f29c38")) : null; }).then(A.render).catch(A.fail);
+  }
+  function takeTurn(t0) {
+    return A.loadAll().then(function () {
+      var ts = turnState(), t = A.tok(t0.id) || t0, ended = [], jobs = [];
+      ts.acted[t.id] = num(ts.acted[t.id], 0) + 1;
+      jobs.push(A.saveLib({ Turns: ts }));
+      A.ships().forEach(function (s) {
+        var eff = s.p.Effects || [], keep = eff.filter(function (e) { return !(e.by === t.name && UNTIL_NEXT_TURN.indexOf(e.key) >= 0); });
+        if (keep.length !== eff.length) {
+          eff.forEach(function (e) { if (keep.indexOf(e) < 0) ended.push(s.name + ": " + (e.label || e.key)); });
+          jobs.push(A.saveToken(s, { Effects: keep }));
+        }
+      });
+      if (ended.length) jobs.push(A.chat(A.card(t.name + "'s turn", "round " + ts.round, ["Ended: " + A.esc(ended.join(", ")) + "."], "#b69ae0")));
+      return Promise.all(jobs);
+    }).then(A.render).catch(A.fail);
+  }
+  A.takeTurn = takeTurn;
 
   /* ---------------- Reputation rolls at the end of a mission (Core Rulebook pp.170-172, 175) ---------------- */
   // S.rep: the influences the GM is ticking for one character. S.lib.RepRolls keeps this mission's results, so

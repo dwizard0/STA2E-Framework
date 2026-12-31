@@ -2,7 +2,7 @@
 
 ## Core 1.11.0 / Remote 0.9.2
 
-NPCs: Personal Threat and allies.
+NPCs: Personal Threat and allies, and a turn tracker.
 
 ### Personal Threat (Core Rulebook p.346)
 - Notable and Major NPCs have a **Personal Threat** pool: 3 for a Notable NPC, 6 plus 1 per value for a Major NPC, unless you set it. The GM sees and changes it on the Character tab.
@@ -12,6 +12,10 @@ NPCs: Personal Threat and allies.
 
 ### Allied NPCs (p.347)
 - Tick **Allied** on an NPC's Character tab and it's on the players' side: it buys dice with Momentum or by adding Threat, its unspent Momentum goes to the group pool, and its complications are bought off by adding Threat, as for a player character.
+
+### Turn tracker (pp.293-294)
+- **GM tab → Turns:** start round 1 and the characters on your current map are listed, with the side they're on, and NPC-crewed ships with one turn per point of Scale (p.348). Mark each turn as it's taken; **Next round** clears them.
+- When a character takes their turn, the effects they started that last "until your next turn" end: Evasive Action, Attack Pattern, Defensive Fire and Modulate Shields. Calibrated weapons and the like stay until they're used.
 
 ### Token types
 - STA2e Character gains **PersonalThreat**, **PersonalThreatMax** and **Allied**. Everything works without them; import `STA2e-TokenTypes.mtprops` again to see them in Edit Token.

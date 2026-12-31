@@ -1080,6 +1080,25 @@ const VERSION = JSON.parse(fs.readFileSync(path.join(ROOT, "src/STA2e/library.js
     M.tokens.npc1.props = Object.assign({}, npcProps20);
     const bt = Importer.parseBuilderToken("Centurion", { BuilderExport: "sta.bcholmes.org/maptool-export/1", Kind: "Notable NPC", PersonalThreat: 4, Talents: "[]", Values: "[]", Focuses: "[]" });
     ok(bt.props.PersonalThreatMax === 4 && bt.props.PersonalThreat === 4, "the builder's Personal Threat comes across on import");
+
+    // ---- 21. The turn tracker (pp.293-294) ----
+    await fresh(true);
+    M.lib.Turns = {};
+    M.tokens.ship1.props.Effects = JSON.stringify([{ key: "evasive", label: "Evasive Action", by: "Lt. Jordan Vale" }, { key: "calibrateWeapons", label: "Weapons calibrated", by: "Lt. Jordan Vale" }]);
+    await A.reload(); S.tab = "gm"; A.render();
+    const turns = () => card19(/^Turns/);
+    const rowBtn = (name) => [...turns().querySelectorAll(".row")].find(r => r.textContent.indexOf(name) === 0).querySelector("button");
+    inCard(turns(), /^Start round 1$/).click(); await sleep(400);
+    ok(M.lib.Turns.round === 1 && /Lt\. Jordan Vale/.test(turns().textContent) && /Jem'Hadar Soldier/.test(turns().textContent), "Start round 1 lists the characters on the map");
+    rowBtn("Lt. Jordan Vale").click(); await sleep(500);
+    const eff21 = JSON.parse(M.tokens.ship1.props.Effects).map(e => e.key);
+    ok(M.lib.Turns.acted.pc1 === 1 && !eff21.includes("evasive") && eff21.includes("calibrateWeapons"), "taking a turn ends that character's Evasive Action, but not the calibrated weapons, which wait for the next attack");
+    ok(rowBtn("Lt. Jordan Vale").disabled, "...and their turn is used for this round");
+    inCard(turns(), /^Next round$/).click(); await sleep(400);
+    ok(M.lib.Turns.round === 2 && !Object.keys(M.lib.Turns.acted).length && /Round 2 begins/.test(M.log[M.log.length - 1].html), "Next round clears the turns taken");
+    inCard(turns(), /^Stop tracking$/).click(); await sleep(400);
+    ok(M.lib.Turns.round === 0, "Stop tracking");
+    M.tokens.ship1.props.Effects = "[]";
     await fresh(true);
     return out;
   }, VERSION);
