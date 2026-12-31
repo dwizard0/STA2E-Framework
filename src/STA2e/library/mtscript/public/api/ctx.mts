@@ -1,4 +1,4 @@
-[h: "STA2e API: session context. Returns the player, the selection, and every STA2e token on the maps this player can see. Players don't get tokens on the GM layer or hidden from players, unless they own them."]
+[h: "STA2e API: session context. Returns the player, the selection, and every STA2e token on the maps this player can see. Players don't get tokens on the GM layer or hidden from players, unless they own them. Each token has pv: 1 if players can see it (not on the GM layer, its map shown to players, and not hidden on the current map), for the GM's remote add-on."]
 [h: gm = isGM()]
 [h: me = getPlayerName()]
 [h: types = json.append("[]", "STA2e Character", "STA2e Ship")]
@@ -8,6 +8,7 @@
 [h: "MapTool's getVisible only looks on the current map, so tokens hidden from players are left out there; the GM layer is left out on every map."]
 [h, foreach(m, maps), code: {
   [h: onCur = if(m == cur, 1, 0)]
+  [h: mapPv = getMapVisible(m)]
   [h: ids = getTokens("json", json.set("{}", "propertyType", types, "mapName", m))]
   [h, foreach(id, ids), code: {
     [h: own = isOwner(me, id, m)]
@@ -16,7 +17,10 @@
     [h, if(free == 0): show = if(getLayer(id, m) == "GM", 0, 1)]
     [h: chk = if(free == 0, show * onCur, 0)]
     [h, if(chk == 1): show = getVisible(id)]
-    [h, if(show > 0): tokens = json.append(tokens, json.set("{}", "id", id, "map", m, "name", getName(id, m), "type", getPropertyType(id, m), "owner", own, "img", getTokenImage(64, id, m)))]
+    [h: pv = if(getLayer(id, m) == "GM", 0, mapPv)]
+    [h: pvc = pv * onCur]
+    [h, if(pvc == 1): pv = getVisible(id)]
+    [h, if(show > 0): tokens = json.append(tokens, json.set("{}", "id", id, "map", m, "name", getName(id, m), "type", getPropertyType(id, m), "owner", own, "pv", pv, "img", getTokenImage(64, id, m)))]
   }]
 }]
 [h: sel = getSelected("json")]

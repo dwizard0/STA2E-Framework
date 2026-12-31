@@ -35,3 +35,5 @@ step gm t10-gm; step pl t10-pl; step gm t10-gm-hit; step pl t10-pl-hit; step gm 
 step gm t11-gm; step pl t11-pl; step gm t11-gm2
 # Reputation rolls, Reputation for social tasks, the Exploration Guide's awards, End scene, helm effects (1.10.0)
 step gm t12-gm; step pl t12-pl; step gm t12-gm2
+# Which tokens players can see, for remote attacks (1.10.0)
+step gm t13-gm

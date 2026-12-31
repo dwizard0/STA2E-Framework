@@ -1,5 +1,7 @@
 // Player: the hit card offers the Karagite Order; use it.
-const seen = await until(() => !!hitCard("Aleek-Om"), 15000);
+// Re-read the shared data while waiting (t2-pl-wait checks that the card appears without this).
+let seen = false;
+for (let i = 0; i < 20 && !seen; i++) { seen = !!hitCard("Aleek-Om"); if (!seen) { await A.refreshPools(); A.render(); await sleep(1000); } }
 const buttons = seen ? [...hitCard("Aleek-Om").querySelectorAll("button")].map(b => b.textContent) : [];
 const k = btn(/^Avoid free: Karagite Order of Heroism$/);
 if (k) k.click();

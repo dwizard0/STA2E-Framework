@@ -1438,7 +1438,9 @@ input.join { font-family: monospace; font-size: 11px; color: var(--cyan); }
   function tokenModel(meta, raw) {
     var t = {
       id: meta.id, map: meta.map, name: (raw && raw.name) || meta.name, type: (raw && raw.type) || meta.type,
-      img: meta.img || "", owner: !!num(meta.owner, 0) || meta.owner === true
+      img: meta.img || "", owner: !!num(meta.owner, 0) || meta.owner === true,
+      // Players can see it (api/ctx 1.10.0+); null from older macros.
+      pv: meta.pv === undefined || meta.pv === null || meta.pv === "" ? null : !!num(meta.pv, 0)
     };
     t.isShip = t.type === A.SHIP_TYPE;
     t.isSTA = t.type === A.SHIP_TYPE || t.type === A.CHAR_TYPE;
@@ -1593,6 +1595,49 @@ input.join { font-family: monospace; font-size: 11px; color: var(--cyan); }
       if (!res || !num(res.ok, 0)) throw new Error("MapTool didn't update the banked assists.");
       S.lib.Assists = (res.Assists && typeof res.Assists === "object") ? res.Assists : {};
       return res;
+    });
+  };
+
+  // A personal attack's Injury on its target (p.292), shared by the window and the remote add-on's runners. Re-reads the
+  // target. w = { name, severity, injury: "stun" | "deadly" | "both", qualities }; o = { extraSeverity, piercing, kind
+  // (for "both") }. Saves the Injury (waiting for the target's choice when they can avoid it), posts the chat card,
+  // and resolves { rows, pending, severity, kind }.
+  A.applyPersonalHit = function (byName, target, w, o) {
+    o = o || {};
+    return A.refreshTokens([target]).then(function () {
+      var R = root.Rules, piercing = R.hasQuality(w.qualities || [], "Piercing") || !!o.piercing;
+      var sev = R.injurySeverity(num(w.severity, 2) + num(o.extraSeverity, 0), target.p.Protection, piercing);
+      var kind = w.injury === "both" ? (o.kind === "deadly" ? "deadly" : "stun") : (w.injury === "deadly" ? "deadly" : "stun");
+      var inj = (target.p.Injuries || []).slice(), rows = [], newInj = null;
+      if (A.defeatedOutright(target)) {
+        rows.push(A.esc(target.name) + " is <b>Defeated</b> (" + (kind === "deadly" ? "killed" : "unconscious") + ")" +
+          (target.p.Kind === "Supporting" ? ": a supporting character with no Values can't Avoid Injury." : "."));
+      } else {
+        var av = A.avoidOption(target, sev), injName = w.name + (kind === "deadly" ? " wound" : " stun");
+        // p.292: the target chooses to avoid the Injury or take it. When they can avoid it, it waits for that choice.
+        newInj = { id: A.uid(), name: injName, severity: sev, kind: kind, treated: false, prevDefeated: target.p.Defeated ? 1 : 0 };
+        if (av.ok) newInj.pending = 1;
+        inj.push(newInj);
+        var what = "a <b>" + (kind === "deadly" ? "Deadly" : "Stun") + " Injury, severity " + sev + "</b>" +
+          (target.p.Protection && !piercing ? " (after Protection " + target.p.Protection + ")" : "");
+        if (av.ok) {
+          rows.push(A.esc(target.name) + " is hit: " + what + ".");
+          rows.push("<b>" + A.esc(target.name) + " chooses:</b> avoid it (" + A.esc(String(av.reason).replace(/\.\s*$/, "")) + ") or accept it and be Defeated. The choice appears at the top of the STA 2E window for whoever controls " + A.esc(target.name) +
+            (av.threat ? " (the GM)" : "") + "; it's also on the Character tab's <b>Avoid</b> button.");
+        } else {
+          rows.push(A.esc(target.name) + " suffers " + what + " and is Defeated" + (av.reason ? " (" + A.esc(String(av.reason).replace(/\.\s*$/, "")) + ")" : "") + ".");
+        }
+      }
+      var tch = { Injuries: inj };
+      if (!newInj || !newInj.pending) tch.Defeated = 1;
+      return A.saveToken(target, tch).then(function () {
+        if (!newInj || !newInj.pending) return null;
+        var hit = {}; hit[A.uid()] = { tokenId: target.id, map: target.map, injuryId: newInj.id, target: target.name, injury: newInj.name,
+          severity: newInj.severity, kind: newInj.kind, by: byName, at: Date.now() };
+        return A.changeHits(hit, null);
+      }).then(function () {
+        return A.chat(A.card(byName + " hits " + target.name, w.name, rows, "#b3261e"));
+      }).then(function () { return { rows: rows, pending: !!(newInj && newInj.pending), severity: sev, kind: kind }; });
     });
   };
 
@@ -1922,7 +1967,7 @@ input.join { font-family: monospace; font-size: 11px; color: var(--cyan); }
     switch (name) {
       case "ctx": {
         var list = Object.keys(tokens).filter(function (id) { return /^STA2e/.test(tokens[id].type) && playerSees(tokens[id]); }).map(function (id) {
-          var t = tokens[id]; return { id: id, map: t.map, name: t.name, type: t.type, owner: t.owner, img: "" };
+          var t = tokens[id]; return { id: id, map: t.map, name: t.name, type: t.type, owner: t.owner, pv: t.layer !== "GM" && !t.hidden ? 1 : 0, img: "" };
         });
         var sel = root.MockSelected || ["pc1"];
         out = { isGM: ctxOverride.isGM, player: ctxOverride.isGM ? "GM" : "Player", map: "Bridge", tokens: list,
@@ -2121,8 +2166,9 @@ input.join { font-family: monospace; font-size: 11px; color: var(--cyan); }
   var A = root.App, R = root.Rules, Ops = root.Ops, D = root.GameData, S = A.S, h = A.h, num = A.num, esc = A.esc;
 
   var RNS = "net.wizardsgate.sta2e.remote";
-  // The oldest STA 2E add-on this one works with: awards (1.9.0) and api/hits (1.8.0).
-  var MIN_CORE = "1.9.0";
+  // The oldest STA 2E add-on this one works with: awards (1.9.0), api/hits (1.8.0) and the players-can-see flag (1.10.0).
+  // 1.10.0: api/ctx says which tokens players can see, for the attack targets.
+  var MIN_CORE = "1.10.0";
   var DEFAULT_SERVER = "https://wizardsgate.net/sta-remote/api.php";
   var POLL_MS = 2000;
   var SNAPSHOT_EVERY_MS = 10000;
@@ -2276,6 +2322,11 @@ input.join { font-family: monospace; font-size: 11px; color: var(--cyan); }
         breakthroughs: x.breakthroughs ? R.breakthroughPoints(num(x.track, 1)) : [], shipSystem: x.shipSystem || "" };
     });
   }
+  // Characters players can see (api/ctx's pv flag), for personal attacks. Nothing from an older STA 2E add-on.
+  function targetSnapshot() {
+    return S.order.map(A.tok).filter(function (t) { return t && t.isSTA && !t.isShip && t.pv === true; })
+      .map(function (t) { return { id: t.id, name: t.name, map: t.map }; });
+  }
   // An opposed Difficulty waiting for one of this connection's characters (or whoever rolls next).
   function opposedSnapshot(cid) {
     var opp = S.lib.Opposed;
@@ -2296,6 +2347,7 @@ input.join { font-family: monospace; font-size: 11px; color: var(--cyan); }
       ship: shipSnapshot(),
       extended: extendedSnapshot(),
       opposed: opposedSnapshot(cid),
+      targets: targetSnapshot(),
       attributes: R.ATTRIBUTES, departments: R.DEPARTMENTS, systems: R.SYSTEMS
     };
   }
@@ -2336,8 +2388,10 @@ input.join { font-family: monospace; font-size: 11px; color: var(--cyan); }
     { key: "swift", label: "Swift Action", cost: 2 },
     { key: "minor", label: "Extra Minor Action", cost: 1 },
     { key: "stress", label: "Recover 1 Stress", cost: 2, max: 3 },
-    { key: "progress", label: "Additional Progress (+1 Impact)", cost: 2, extended: true }   // p.270, extended tasks only
+    { key: "progress", label: "Additional Progress (+1 Impact)", cost: 2, extended: true },   // p.270, extended tasks only
+    { key: "severity", label: "+1 Severity", cost: 2, attack: true, max: 2 }                      // p.292: at most +2; Intense makes it 1
   ];
+  function spendCost(res, sp) { return sp.key === "severity" && res.attack && R.hasQuality(res.attack.weapon.qualities || [], "Intense") ? 1 : sp.cost; }
   X.open = {};   // connection id -> open roll
 
   function saveOpen() {
@@ -2394,12 +2448,22 @@ input.join { font-family: monospace; font-size: 11px; color: var(--cyan); }
       determination: t ? t.p.Determination : 0, kind: t ? t.p.Kind : "", perfect: res.perfect,
       ship: ev.ship ? { name: ev.ship.name, dice: ev.ship.dice.map(dv), successes: ev.ship.successes, rerouted: ev.ship.rerouted, counted: ev.helpersCount } : null,
       awards: finished ? [] : resultAwardOptions(res, t), awardsUsed: (res.awardsUsed || []).map(function (k) { return awardNamed(t, k); }),
-      spends: res.success && !res.sac ? SPENDS.filter(function (x) { return !x.extended || (res.extendedId && !res.xResult); }).map(function (x) { return { key: x.key, label: x.label, cost: x.cost, max: x.max || 0 }; }) : [],
+      spends: res.success && !res.sac ? SPENDS.filter(function (x) {
+        return (!x.extended || (res.extendedId && !res.xResult)) && (!x.attack || (res.attack && !res.attack.applied && num(res.attack.extraSeverity, 0) < x.max));
+      }).map(function (x) { return { key: x.key, label: x.label, cost: spendCost(res, x), max: x.max || 0 }; }) : [],
+      attack: res.attack ? attackView(res) : null,
       extended: res.extendedId ? extendedView(res) : null, assistsUsed: (res.assistSpecs || []).map(function (a) { return a.name; }),
       allies: res.success && !res.sac ? allies(res) : []
     };
     if (finished) { v.banked = res.banked || 0; v.lost = res.lost || 0; }
     return v;
+  }
+
+  /* ---------------- personal attacks (p.290-292) ---------------- */
+  function attackView(res) {
+    var a = res.attack, tg = A.tok(a.targetId);
+    return { target: tg ? tg.name : a.targetName, weapon: a.weapon.name, kind: a.kind, severity: num(a.weapon.severity, 2) + num(a.extraSeverity, 0),
+      applied: !!a.applied, canApply: !!res.success && !a.applied && !!tg };
   }
 
   /* ---------------- extended tasks (p.271): Impact and marking progress on Done ---------------- */
@@ -2470,6 +2534,7 @@ input.join { font-family: monospace; font-size: 11px; color: var(--cyan); }
     (ev.assists || []).forEach(function (g) { rows.push(A.diceHtml(g.dice, g.name + " (assist)")); });
     if (ev.ship) rows.push(A.diceHtml(ev.ship.dice, ev.ship.name) + (ev.ship.rerouted ? ' <font size="-1">(Reserve Power: counts as a 1, complications doubled)</font>' : ""));
     if (res.extendedId) rows.push('<font size="-1">Toward extended task: ' + esc(res.xName) + "</font>");
+    if (res.attack) rows.push('<font size="-1">Attack on ' + esc(res.attack.targetName) + " with " + esc(res.attack.weapon.name) + "</font>");
     if (ev.ship && !ev.helpersCount) rows.push("<i>Leader scored no successes, so the ship's assist doesn't count.</i>");
     var extras = [];
     if (res.bonusDice) extras.push(res.bonusDice + " bonus d20 (free)");
@@ -2515,6 +2580,17 @@ input.join { font-family: monospace; font-size: 11px; color: var(--cyan); }
       sh = { ship: ship, system: sys, dept: sdept, tn: ship.p[sys] + ship.p[sdept], critMax: Math.max(1, ship.p[sdept]),
         rerouted: ship.p.ReroutedSystem === sys, name: ship.name + " " + sys + "+" + sdept };
     }
+    // A personal attack (Remote 0.9.1): the target must be a character players can see; the weapon one the character carries.
+    var act = cmd.actionId ? actionById(String(cmd.actionId)) : null, attack = null;
+    if (act && act.effect === "personalAttack") {
+      var atk = cmd.atk || {}, tgt = A.tok(String(atk.target || ""));
+      if (!tgt || !tgt.isSTA || tgt.isShip || tgt.pv !== true || tgt.id === t.id) throw new Error("Pick a target you can see.");
+      var wn = String(atk.weapon || ""), wl = (p.Weapons || []).concat((D && D.PERSONAL_WEAPONS) || []);
+      var wpn = wl.filter(function (w) { return w.name === wn; })[0];
+      if (!wpn) throw new Error("Pick one of the character's weapons.");
+      attack = { actionId: act.id, targetId: tgt.id, targetName: tgt.name, kind: wpn.injury === "both" ? (atk.injury === "deadly" ? "deadly" : "stun") : wpn.injury,
+        weapon: { name: wpn.name, severity: num(wpn.severity, 2), injury: wpn.injury, qualities: wpn.qualities || [] }, extraSeverity: 0, applied: false };
+    }
     // Toward an extended task (Remote 0.9.0): the player page picks one from the snapshot.
     var xid = String(cmd.extendedId || ""), xt = xid ? findExtended(xid) : null;
     if (xid && (!xt || xt.done || xt.kind === "consequence")) throw new Error("That extended task is finished or gone. Pick another, or none.");
@@ -2539,7 +2615,9 @@ input.join { font-family: monospace; font-size: 11px; color: var(--cyan); }
       var n = Math.min(R.MAX_DICE, 2 + bonusDice + buy), rollN = perfect ? n - 1 : n;
       var shipRolls = sh && !sh.rerouted ? 1 : 0;   // a Reserve Power reroute makes the ship's die a 1 without rolling
       // Pay for the bought dice before rolling, as a change to the pools (see the STA 2E add-on's api/poolAdd).
-      var pay = cost ? A.addPools(payThreat ? 0 : -cost, payThreat ? cost : 0, true) : Promise.resolve();
+      // Choosing Deadly on a weapon that can do either adds 1 Threat, as in the window (p.292).
+      var deadlyThreat = attack && attack.weapon.injury === "both" && attack.kind === "deadly" ? 1 : 0;
+      var pay = cost || deadlyThreat ? A.addPools(payThreat ? 0 : -cost, (payThreat ? cost : 0) + deadlyThreat, true) : Promise.resolve();
       return pay.then(function () { return A.rollDice(rollN + shipRolls); }).then(function (vals) {
         vals = (vals || []).map(function (v) { return num(v, 20); });
         var dice = vals.slice(0, rollN);
@@ -2553,7 +2631,7 @@ input.join { font-family: monospace; font-size: 11px; color: var(--cyan); }
           shipSpec: sh ? { name: sh.name, tn: sh.tn, critMax: sh.critMax, dice: [sh.rerouted ? 1 : vals[rollN]], rerouted: sh.rerouted } : null,
           shipId: sh ? sh.ship.id : "", shipDept: sh ? sh.dept : "",
           assistSpecs: assists, opposed: opp ? { value: num(opp.value, 0), fromName: opp.fromName || "", fromId: opp.fromId || "" } : null,
-          extendedId: xt ? xt.id : "", xName: xt ? xt.name : "", xTrack: xt ? num(xt.track, 1) : 0, extraProgress: 0,
+          extendedId: xt ? xt.id : "", xName: xt ? xt.name : "", xTrack: xt ? num(xt.track, 1) : 0, extraProgress: 0, attack: attack,
           comps: [], sac: false, spentLog: [], rollLeft: 0, bonusLeft: 0, stressBy: {}
         };
         evalOpen(res);
@@ -2613,6 +2691,20 @@ input.join { font-family: monospace; font-size: 11px; color: var(--cyan); }
     };
 
     if (act === "finish") return finishOpen(cid, "");
+
+    // Apply the attack's Injury to its target: the same hit as the STA 2E window, waiting for the target's choice (p.292).
+    if (act === "attack") {
+      var at = res.attack, target = at && A.tok(at.targetId);
+      if (!at) throw new Error("This roll isn't an attack.");
+      if (at.applied) throw new Error("The Injury has already been applied.");
+      if (!res.success) throw new Error("The attack missed.");
+      if (!target) throw new Error(at.targetName + " isn't on a map any more.");
+      at.applied = true;   // before the save: a second press while it runs does nothing
+      return A.applyPersonalHit(res.name, target, at.weapon, { extraSeverity: at.extraSeverity, kind: at.kind }).then(function () {
+        logLine(connName(cid) + ": " + res.name + " hits " + target.name);
+        return done(null);
+      }, function (e) { at.applied = false; throw e; });
+    }
 
     // Use the ship's department for an extended task's Impact instead of the character's (p.271).
     if (act === "xship") {
@@ -2677,6 +2769,9 @@ input.join { font-family: monospace; font-size: 11px; color: var(--cyan); }
       var sp = SPENDS.filter(function (x) { return x.key === cmd.key; })[0];
       if (!sp) throw new Error("Unknown Momentum spend.");
       if (sp.extended && (!res.extendedId || res.xResult)) throw new Error("Additional Progress is for a roll toward an extended task.");
+      if (sp.attack && (!res.attack || res.attack.applied)) throw new Error("+1 Severity is for an attack whose Injury hasn't been applied.");
+      if (sp.attack && num(res.attack.extraSeverity, 0) >= sp.max) throw new Error("Severity can go up by at most 2.");
+      sp = Object.assign({}, sp, { cost: spendCost(res, sp) });
       var target = null;
       if (sp.key === "stress") {
         target = A.tok(String(cmd.target || ""));
@@ -2696,6 +2791,7 @@ input.join { font-family: monospace; font-size: 11px; color: var(--cyan); }
         res.spentLog.push(what + " (" + sp.cost + ")");
         var jobs = [];
         if (sp.key === "progress") res.extraProgress = num(res.extraProgress, 0) + 1;
+        if (sp.key === "severity") res.attack.extraSeverity = num(res.attack.extraSeverity, 0) + 1;
         if (target) {
           if (!res.stressBy) res.stressBy = {};
           res.stressBy[target.id] = stressGiven(res, target.id) + 1;

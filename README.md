@@ -48,7 +48,7 @@ The remote add-on's default server address is `https://wizardsgate.net/sta-remot
 | Location | Purpose |
 | --- | --- |
 | `src/STA2e/` | Core add-on source (1.10.0) |
-| `src/STA2e-Remote/` | Remote add-on source (0.9.0) |
+| `src/STA2e-Remote/` | Remote add-on source (0.9.1) |
 | `src/STA2e-Relay/` | Relay server (`api.php`) and player page for the remote add-on (relay version 4) |
 | `src/STA2e-TokenTypes/` | Campaign property package source |
 | `dist/` | Installable MapTool packages, built from `src/` |
