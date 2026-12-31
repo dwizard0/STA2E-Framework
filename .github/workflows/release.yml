@@ -1,0 +1,43 @@
+name: Release
+# Pushing a version tag (v1.9.1) drafts a release with the packages built from that tag and its notes.
+# Publishing a release (also one made on GitHub's Releases page) attaches the packages from its tag,
+# replacing any uploaded by hand, so a release's files always match its tag.
+on:
+  push:
+    tags: ['v*']
+  release:
+    types: [published]
+permissions:
+  contents: write
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Packages match the source at this tag
+        run: |
+          python tools/sync_shared.py --check
+          python tools/build.py --check
+      - name: Relay archive for self-hosting
+        run: |
+          cd src
+          zip -r -X ../STA2e-Relay.zip STA2e-Relay -x 'STA2e-Relay/config.php' 'STA2e-Relay/data/c_*' 'STA2e-Relay/data/*.bak*'
+      - name: Release notes
+        run: python tools/release_notes.py "$GITHUB_REF_NAME" > notes.md
+      - name: Draft the release, or attach the files to the published one
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="$GITHUB_REF_NAME"
+          files="dist/STA2e.mtlib dist/STA2e-Remote.mtlib dist/STA2e-TokenTypes.mtprops STA2e-Relay.zip"
+          if gh release view "$tag" > /dev/null 2>&1; then
+            gh release upload "$tag" $files --clobber
+          else
+            gh release create "$tag" $files --draft --verify-tag --title "$tag" --notes-file notes.md
+          fi

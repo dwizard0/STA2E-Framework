@@ -21,4 +21,4 @@ jobs:
           node-version: '22'
       - run: npm install --no-audit --no-fund
       - run: npx playwright install --with-deps chromium
-      - run: npm test
+      - run: npm test   # syntax check (ES2017), rules tests, end-to-end tests

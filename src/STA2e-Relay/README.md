@@ -11,7 +11,7 @@ runs them in MapTool, and posts back the results and a snapshot of each player's
 
 ## Install
 
-1. Copy this folder to a PHP 8 web server, for example as `https://example.org/sta-remote/`.
+1. Copy this folder to a PHP 8 web server, for example as `https://example.org/sta-remote/`. Each release has it as `STA2e-Relay.zip`.
 2. Copy `config.example.php` to `config.php` and set `STA_CREATE_KEY` to a long random string.
 3. In MapTool, open the STA2e Remote window, enter `https://example.org/sta-remote/api.php` and the
    create key, and connect. Allow external macro access in MapTool's preferences.
