@@ -1052,6 +1052,53 @@ const VERSION = JSON.parse(fs.readFileSync(path.join(ROOT, "src/STA2e/library.js
     const tr19 = Importer.parseStarship({ name: "Probe", type: "starship", system: { scale: 4 }, items: [{ type: "starshipweapon2e", name: "Tractor Beam", system: { damage: 5 } }] });
     const tr19b = Importer.parseStarship({ name: "Probe", type: "starship", system: { scale: 4 }, items: [] });
     ok(tr19.props.TractorStrength === 5 && tr19b.props.TractorStrength === 3, "Foundry import: tractor strength from the builder (5), else Scale - 1 (" + tr19.props.TractorStrength + ", " + tr19b.props.TractorStrength + ")");
+
+    // ---- 20. Personal Threat and allied NPCs (pp.346-347) ----
+    await fresh(true);
+    const npcProps20 = Object.assign({}, M.tokens.npc1.props);
+    Object.assign(M.tokens.npc1.props, { Kind: "Notable NPC", PersonalThreat: "", PersonalThreatMax: "", Allied: 0 });
+    M.lib.Threat = 6; await A.reload();
+    ok(A.tok("npc1").p.PersonalThreat === 3 && A.tok("npc1").p.PersonalThreatMax === 3, "a Notable NPC starts with 3 Personal Threat");
+    A.newRoll("npc1"); Object.assign(S.r, { attr: "Daring", dept: "Security", baseDiff: 1, buy: [2, 0, 0] }); S.tab = "roll"; A.render();
+    ok(/Pay from Jem'Hadar Soldier's Personal Threat first \(3 left/.test(document.body.textContent), "its roll offers Personal Threat first");
+    window.MockDice = [5, 5, 5]; await A.doRoll();
+    ok(Number(M.tokens.npc1.props.PersonalThreat) === 2 && M.lib.Threat === 6, "a bought die comes out of Personal Threat, not the GM's pool");
+    S.r.result = null;
+    await A.applyPersonalHit("Tester", A.tok("npc1"), { name: "Phaser", severity: 2, injury: "stun", qualities: [] }, {});
+    await A.reload(); S.tab = "roll"; A.render();
+    btn(/^Avoid \(\d+ Threat\)$/).click();
+    await until(() => !JSON.parse(M.tokens.npc1.props.Injuries || "[]").length, 3000); await new Promise(r => setTimeout(r, 200));
+    ok(Number(M.tokens.npc1.props.PersonalThreat) === 1 && M.lib.Threat === 6, "avoiding an Injury (severity 1 after Protection) spends Personal Threat first");
+    M.tokens.npc1.props.Allied = 1; M.lib.Momentum = 3; await A.reload();
+    A.newRoll("npc1"); Object.assign(S.r, { attr: "Daring", dept: "Security", baseDiff: 1, buy: [1, 0, 0] }); A.render();
+    window.MockDice = [5, 5, 5]; await A.doRoll();
+    ok(M.lib.Momentum === 2 && Number(M.tokens.npc1.props.PersonalThreat) === 1, "an allied NPC buys dice with Momentum, like a player character");
+    S.r.result = null;
+    M.tokens.npc1.props.Allied = 0; await A.reload();
+    await A.endScene(null, false);
+    ok(Number(M.tokens.npc1.props.PersonalThreat) === 3 && /Personal Threat refilled/.test(M.log[M.log.length - 1].html), "End scene fills Personal Threat again");
+    M.tokens.npc1.props = Object.assign({}, npcProps20);
+    const bt = Importer.parseBuilderToken("Centurion", { BuilderExport: "sta.bcholmes.org/maptool-export/1", Kind: "Notable NPC", PersonalThreat: 4, Talents: "[]", Values: "[]", Focuses: "[]" });
+    ok(bt.props.PersonalThreatMax === 4 && bt.props.PersonalThreat === 4, "the builder's Personal Threat comes across on import");
+
+    // ---- 21. The turn tracker (pp.293-294) ----
+    await fresh(true);
+    M.lib.Turns = {};
+    M.tokens.ship1.props.Effects = JSON.stringify([{ key: "evasive", label: "Evasive Action", by: "Lt. Jordan Vale" }, { key: "calibrateWeapons", label: "Weapons calibrated", by: "Lt. Jordan Vale" }]);
+    await A.reload(); S.tab = "gm"; A.render();
+    const turns = () => card19(/^Turns/);
+    const rowBtn = (name) => [...turns().querySelectorAll(".row")].find(r => r.textContent.indexOf(name) === 0).querySelector("button");
+    inCard(turns(), /^Start round 1$/).click(); await sleep(400);
+    ok(M.lib.Turns.round === 1 && /Lt\. Jordan Vale/.test(turns().textContent) && /Jem'Hadar Soldier/.test(turns().textContent), "Start round 1 lists the characters on the map");
+    rowBtn("Lt. Jordan Vale").click(); await sleep(500);
+    const eff21 = JSON.parse(M.tokens.ship1.props.Effects).map(e => e.key);
+    ok(M.lib.Turns.acted.pc1 === 1 && !eff21.includes("evasive") && eff21.includes("calibrateWeapons"), "taking a turn ends that character's Evasive Action, but not the calibrated weapons, which wait for the next attack");
+    ok(rowBtn("Lt. Jordan Vale").disabled, "...and their turn is used for this round");
+    inCard(turns(), /^Next round$/).click(); await sleep(400);
+    ok(M.lib.Turns.round === 2 && !Object.keys(M.lib.Turns.acted).length && /Round 2 begins/.test(M.log[M.log.length - 1].html), "Next round clears the turns taken");
+    inCard(turns(), /^Stop tracking$/).click(); await sleep(400);
+    ok(M.lib.Turns.round === 0, "Stop tracking");
+    M.tokens.ship1.props.Effects = "[]";
     await fresh(true);
     return out;
   }, VERSION);

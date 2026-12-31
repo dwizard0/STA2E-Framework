@@ -86,6 +86,8 @@ Most checks return what they saw. Run in the order of `all.sh`, they should show
 | `t9-gm`, `t9-pl` | The GM sees and can move everything; Ann's window and the macros leave out the hidden token, and refuse changes to it |
 | `t10-gm`, `t10-pl`, `t10-gm-hit`, `t10-pl-hit`, `t10-gm-mission` | Awards from the builder: Star Cross doubles the critical range, the Legion of Honor ignores a complication, the Medal of Honor adds 2 bonus Momentum once per task, the Karagite Order avoids a hit for free; uses are saved, and Start Mission makes them available again |
 | `t11-gm`, `t11-pl`, `t11-gm2` | A hidden extended item stays with the GM in `api/libGet` and `api/extendedPatch`; players can't create or remove items; a double-click on Create makes one task |
+| `t15-gm` | The turn tracker: round 1 lists the characters on the map; Jalik Trennet's turn ends his Evasive Action but keeps the calibrated weapons; Next round clears the turns |
+| `t14-gm` | Test A as a Notable NPC: 3 Personal Threat by default, a bought die paid from it (the pool stays 6), allied it buys with Momentum, and End scene fills it again |
 | `t13-gm` | `api/ctx` marks the token on the GM layer (Romulan Uhlan) as not seen by players, and the others as seen |
 | `t12-gm`, `t12-pl`, `t12-gm2` | A Reputation roll (3 successes vs 1: 2 Acclaim) kept in the add-on's data; Presence + Reputation on a player's roll, with the Daystrom Award's +3 bonus Momentum; the Rigel Cup always applies; End scene clears a Stun Injury; Evasive Action and Attack Pattern in an attack's Difficulty |
 

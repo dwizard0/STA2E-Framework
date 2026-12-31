@@ -1322,11 +1322,11 @@ input.join { font-family: monospace; font-size: 11px; color: var(--cyan); }
   A.NS = "net.wizardsgate.sta2e";
   A.CHAR_TYPE = "STA2e Character";
   A.SHIP_TYPE = "STA2e Ship";
-  A.VERSION = "1.10.0";
+  A.VERSION = "1.11.0";
 
   A.CHAR_PROPS = R.ATTRIBUTES.concat(R.DEPARTMENTS, ["Kind", "Species", "Rank", "Role", "Focuses", "Values", "Talents",
     "Stress", "StressBonus", "Determination", "Injuries", "Defeated", "FatiguedAttribute", "Protection", "Weapons", "Traits", "Notes",
-    "TalentInfo", "TraitInfo", "Reputation", "Reprimands", "Awards", "AwardUses"]);
+    "TalentInfo", "TraitInfo", "Reputation", "Reprimands", "Awards", "AwardUses", "PersonalThreat", "PersonalThreatMax", "Allied"]);
   A.SHIP_PROPS = R.SYSTEMS.concat(R.DEPARTMENTS, ["Class", "Registry", "Scale", "Shields", "ShieldsBonus", "ResistanceBonus",
     "ShieldsRaised", "ShieldsLowered", "WeaponsArmed", "ReservePower", "ReroutedSystem", "RegainAttempts", "Breaches", "ShipWeapons",
     "CrewQuality", "Effects", "Traits", "Talents", "TractorStrength", "Notes", "TalentInfo", "TraitInfo"]);
@@ -1336,7 +1336,7 @@ input.join { font-family: monospace; font-size: 11px; color: var(--cyan); }
     "CrewSupport", "Power", "Kind", "Talents", "Traits", "Weapons", "ShipWeapons", "Values", "Focuses"];
   A.JSON_PROPS = { Focuses: [], Values: [], Talents: [], Injuries: [], Weapons: [], Traits: [], Breaches: {}, ShipWeapons: [], Effects: [],
     TalentInfo: {}, TraitInfo: {}, Awards: [], AwardUses: {} };
-  A.LIB_KEYS = ["Momentum", "Threat", "Assists", "DiffPersistent", "DiffOneTime", "Opposed", "ActiveShip", "Settings", "NpcAvoidUsed", "Extended", "Hits", "Mission", "RepRolls"];
+  A.LIB_KEYS = ["Momentum", "Threat", "Assists", "DiffPersistent", "DiffOneTime", "Opposed", "ActiveShip", "Settings", "NpcAvoidUsed", "Extended", "Hits", "Mission", "RepRolls", "Turns"];
   A.KINDS = ["Main", "Supporting", "Minor NPC", "Notable NPC", "Major NPC"];
 
   /* ---------------- MapTool bridge ---------------- */
@@ -1372,7 +1372,7 @@ input.join { font-family: monospace; font-size: 11px; color: var(--cyan); }
   var S = A.S = {
     ctx: { isGM: true, player: "", tokens: [], selected: [], impersonated: "" },
     lib: { Momentum: 0, Threat: 0, Assists: {}, DiffPersistent: { value: 0, reason: "" }, DiffOneTime: { value: 0, reason: "" },
-      Opposed: null, ActiveShip: null, Settings: {}, NpcAvoidUsed: {}, Extended: [], Hits: {}, Mission: 0, RepRolls: {} },
+      Opposed: null, ActiveShip: null, Settings: {}, NpcAvoidUsed: {}, Extended: [], Hits: {}, Mission: 0, RepRolls: {}, Turns: {} },
     tokens: {},      // id -> token model
     order: [],       // token ids in display order
     tab: "roll",
@@ -1423,6 +1423,11 @@ input.join { font-family: monospace; font-size: 11px; color: var(--cyan); }
       ["Focuses", "Values", "Talents", "Injuries", "Weapons", "Traits"].forEach(function (k) { if (!Array.isArray(p[k])) p[k] = []; });
       // Reputation 0-5 (p.173; 3 to start), Reprimands, and Starfleet awards as the builder exports them.
       p.Reputation = R.clamp(num(p.Reputation, 3), 0, 5); p.Reprimands = Math.max(0, num(p.Reprimands, 0));
+      // Personal Threat (p.346): Notable NPCs typically 3, Major NPCs 6 plus 1 per value. Refreshed at the start of a scene.
+      var ptDefault = p.Kind === "Notable NPC" ? 3 : p.Kind === "Major NPC" ? 6 + (Array.isArray(p.Values) ? p.Values.length : 0) : 0;
+      p.PersonalThreatMax = Math.max(0, num(p.PersonalThreatMax, ptDefault));
+      p.PersonalThreat = Math.max(0, num(p.PersonalThreat, p.PersonalThreatMax));
+      p.Allied = num(p.Allied, 0) ? 1 : 0;   // an NPC on the players' side pays like a player character (p.347)
       p.Awards = R.normalizeAwards(p.Awards);
       if (!p.AwardUses || typeof p.AwardUses !== "object" || Array.isArray(p.AwardUses)) p.AwardUses = {};
     }
@@ -1453,6 +1458,23 @@ input.join { font-family: monospace; font-size: 11px; color: var(--cyan); }
     if (!t) return false;
     if (t.isShip) return !!t.p.CrewQuality;
     return /NPC/.test(t.p.Kind);
+  };
+  // Who pays with Threat: NPCs, except allied ones, who use Momentum and add Threat like player characters (p.347).
+  A.paysAsNPC = function (t) { return A.isNPC(t) && !(t && !t.isShip && num(t.p.Allied, 0)); };
+  // Threat an NPC spends (p.346): its own Personal Threat first when asked, the rest from the GM's pool. Re-reads both;
+  // refuses when together they fall short. Resolves { personal, pool }.
+  A.npcSpendThreat = function (t, n, usePersonal) {
+    n = Math.max(0, num(n, 0));
+    if (!n) return Promise.resolve({ personal: 0, pool: 0 });
+    return Promise.all([t && !t.isShip ? A.refreshTokens([t]) : null, A.refreshPools()]).then(function () {
+      var have = usePersonal && t && !t.isShip ? Math.max(0, num(t.p.PersonalThreat, 0)) : 0;
+      var personal = Math.min(have, n), pool = n - personal;
+      if (pool > num(S.lib.Threat, 0)) throw new Error("Not enough Threat: " + S.lib.Threat + " in the pool" + (have ? " and " + have + " Personal Threat" : "") + ", " + n + " needed.");
+      var jobs = [];
+      if (pool) jobs.push(A.addPools(0, -pool, true));
+      if (personal) jobs.push(A.saveToken(t, { PersonalThreat: have - personal }));
+      return Promise.all(jobs).then(function () { return { personal: personal, pool: pool }; });
+    });
   };
   A.canEdit = function (t) { return !!t && (S.ctx.isGM || t.owner); };
   // Whose sheet a player may open on the Character and Ship tabs: their own, the other player characters and the
@@ -1569,6 +1591,9 @@ input.join { font-family: monospace; font-size: 11px; color: var(--cyan); }
     // This mission's Reputation rolls: {mission, rolls: {tokenId: result}, extra: {tokenId: {pos, neg}}}.
     L.RepRolls = asJson(raw.RepRolls, {});
     if (!L.RepRolls || typeof L.RepRolls !== "object" || Array.isArray(L.RepRolls)) L.RepRolls = {};
+    // The turn tracker: {round, acted: {tokenId: turns this round}}; round 0 = not tracking.
+    L.Turns = asJson(raw.Turns, {});
+    if (!L.Turns || typeof L.Turns !== "object" || Array.isArray(L.Turns)) L.Turns = {};
   };
 
   A.refreshPools = function () {
