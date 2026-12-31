@@ -1,0 +1,23 @@
+// Player (Ann, owns Aleek-Om), 1.9.0: Character tab, Star Cross, Legion of Honor, Medal of Honor.
+await A.reload();
+const out2 = {};
+S.tab = "character"; S.charId = ALEEK; A.render();
+out2.tab = /Reputation and awards/.test(document.body.textContent) && /Starfleet Medal of Honor \(x2\)/.test(document.body.textContent);
+const p = P(ALEEK), focus = p.Focuses[0], eng = p.Engineering;
+S.tab = "roll"; A.newRoll(ALEEK); Object.assign(S.r, { attr: "Control", dept: "Engineering", focus: focus, baseDiff: 1 }); A.render();
+out2.starCrossOffered = [...document.querySelectorAll("label")].some(l => /^Star Cross once per mission/.test(l.textContent));
+S.r.award.StarCross = true; dice([2 * eng, 20]); await A.doRoll(); A.render();
+out2.starCross = { critMax: S.r.result.critMax, eng: eng, successes: S.r.result.ev.successes, comps: S.r.result.comps.slice() };
+btn(/^Legion of Honor: ignore a complication$/).click();
+await until(() => S.r.result.comps[0] === "ignored", 8000);
+out2.legionIgnored = S.r.result.comps[0];
+btn(/^Medal of Honor: \+2 bonus Momentum$/).click();
+const b0 = S.r.result.bonusLeft; await until(() => S.r.result.bonusLeft >= 2, 8000);
+out2.medalBonus = S.r.result.bonusLeft;
+out2.medalButtonAfter = !!btn(/^Medal of Honor/);
+btn(/^Done/).click(); await until(() => !S.r.result, 8000); await sleep(800);
+await A.reload();
+out2.usesSaved = P(ALEEK).AwardUses;
+out2.left = { StarCross: A.awardLeft(tk(ALEEK), "StarCross"), Legion: A.awardLeft(tk(ALEEK), "LegionOfHonor"), Medal: A.awardLeft(tk(ALEEK), "MedalOfHonor") };
+out2.toasts = toasts();
+return out2;

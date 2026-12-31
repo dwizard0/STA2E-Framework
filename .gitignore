@@ -11,3 +11,7 @@ __pycache__/
 Thumbs.db
 node_modules/
 package-lock.json
+
+# MapTool harness: its working files and local settings
+tests/maptool/run/
+tests/maptool/env.local.sh
