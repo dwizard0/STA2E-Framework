@@ -1,6 +1,6 @@
 # Changelog
 
-## Core 1.10.0 / Remote 0.9.0
+## Core 1.10.0 / Remote 0.9.1
 
 Reputation rolls at the end of a mission, Reputation for social tasks, rules the window didn't handle yet, the Exploration Guide's awards, and remote players' Actions tab and extended tasks.
 
@@ -34,6 +34,7 @@ Reputation rolls at the end of a mission, Reputation for social tasks, rules the
 - **Extended tasks:** players pick one on the Roll card. A success shows its Impact (department or the ship's, minus Resistance) and offers Additional Progress for 2 Momentum. Done marks the track, with breakthroughs, as the window does. Hidden tasks and consequences aren't offered.
 - **An opposed Difficulty** set against a remote player's character is shown on the Roll card and used as the roll's Difficulty, then cleared, as in the window.
 - **Banked assists** from other players' windows join a remote player's roll and are used up. The result says who assisted.
+- **Personal attacks from the phone:** Melee or Ranged Attack from the Actions tab asks for a target and a weapon (Stun or Deadly for weapons that can do either; Deadly adds 1 Threat). On a hit, +1 Severity can be bought, and **Apply Injury** gives the target the Injury, waiting for their choice to avoid it, exactly as from the STA 2E window. Only characters players can see are offered as targets: `api/ctx` now says which tokens those are, so the Remote add-on needs STA 2E 1.10.0.
 - Remote players get the Daystrom Award offer on their results, and awards that always apply can't be "used".
 - **Update the player page with the relay:** it shows the opposed Difficulty and the assists, and shows awards that always apply as "Always applies".
 

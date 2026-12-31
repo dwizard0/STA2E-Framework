@@ -1430,7 +1430,9 @@ hr.sep { border: none; border-top: 1px solid var(--line); margin: 10px 0; }
   function tokenModel(meta, raw) {
     var t = {
       id: meta.id, map: meta.map, name: (raw && raw.name) || meta.name, type: (raw && raw.type) || meta.type,
-      img: meta.img || "", owner: !!num(meta.owner, 0) || meta.owner === true
+      img: meta.img || "", owner: !!num(meta.owner, 0) || meta.owner === true,
+      // Players can see it (api/ctx 1.10.0+); null from older macros.
+      pv: meta.pv === undefined || meta.pv === null || meta.pv === "" ? null : !!num(meta.pv, 0)
     };
     t.isShip = t.type === A.SHIP_TYPE;
     t.isSTA = t.type === A.SHIP_TYPE || t.type === A.CHAR_TYPE;
@@ -1585,6 +1587,49 @@ hr.sep { border: none; border-top: 1px solid var(--line); margin: 10px 0; }
       if (!res || !num(res.ok, 0)) throw new Error("MapTool didn't update the banked assists.");
       S.lib.Assists = (res.Assists && typeof res.Assists === "object") ? res.Assists : {};
       return res;
+    });
+  };
+
+  // A personal attack's Injury on its target (p.292), shared by the window and the remote add-on's runners. Re-reads the
+  // target. w = { name, severity, injury: "stun" | "deadly" | "both", qualities }; o = { extraSeverity, piercing, kind
+  // (for "both") }. Saves the Injury (waiting for the target's choice when they can avoid it), posts the chat card,
+  // and resolves { rows, pending, severity, kind }.
+  A.applyPersonalHit = function (byName, target, w, o) {
+    o = o || {};
+    return A.refreshTokens([target]).then(function () {
+      var R = root.Rules, piercing = R.hasQuality(w.qualities || [], "Piercing") || !!o.piercing;
+      var sev = R.injurySeverity(num(w.severity, 2) + num(o.extraSeverity, 0), target.p.Protection, piercing);
+      var kind = w.injury === "both" ? (o.kind === "deadly" ? "deadly" : "stun") : (w.injury === "deadly" ? "deadly" : "stun");
+      var inj = (target.p.Injuries || []).slice(), rows = [], newInj = null;
+      if (A.defeatedOutright(target)) {
+        rows.push(A.esc(target.name) + " is <b>Defeated</b> (" + (kind === "deadly" ? "killed" : "unconscious") + ")" +
+          (target.p.Kind === "Supporting" ? ": a supporting character with no Values can't Avoid Injury." : "."));
+      } else {
+        var av = A.avoidOption(target, sev), injName = w.name + (kind === "deadly" ? " wound" : " stun");
+        // p.292: the target chooses to avoid the Injury or take it. When they can avoid it, it waits for that choice.
+        newInj = { id: A.uid(), name: injName, severity: sev, kind: kind, treated: false, prevDefeated: target.p.Defeated ? 1 : 0 };
+        if (av.ok) newInj.pending = 1;
+        inj.push(newInj);
+        var what = "a <b>" + (kind === "deadly" ? "Deadly" : "Stun") + " Injury, severity " + sev + "</b>" +
+          (target.p.Protection && !piercing ? " (after Protection " + target.p.Protection + ")" : "");
+        if (av.ok) {
+          rows.push(A.esc(target.name) + " is hit: " + what + ".");
+          rows.push("<b>" + A.esc(target.name) + " chooses:</b> avoid it (" + A.esc(String(av.reason).replace(/\.\s*$/, "")) + ") or accept it and be Defeated. The choice appears at the top of the STA 2E window for whoever controls " + A.esc(target.name) +
+            (av.threat ? " (the GM)" : "") + "; it's also on the Character tab's <b>Avoid</b> button.");
+        } else {
+          rows.push(A.esc(target.name) + " suffers " + what + " and is Defeated" + (av.reason ? " (" + A.esc(String(av.reason).replace(/\.\s*$/, "")) + ")" : "") + ".");
+        }
+      }
+      var tch = { Injuries: inj };
+      if (!newInj || !newInj.pending) tch.Defeated = 1;
+      return A.saveToken(target, tch).then(function () {
+        if (!newInj || !newInj.pending) return null;
+        var hit = {}; hit[A.uid()] = { tokenId: target.id, map: target.map, injuryId: newInj.id, target: target.name, injury: newInj.name,
+          severity: newInj.severity, kind: newInj.kind, by: byName, at: Date.now() };
+        return A.changeHits(hit, null);
+      }).then(function () {
+        return A.chat(A.card(byName + " hits " + target.name, w.name, rows, "#b3261e"));
+      }).then(function () { return { rows: rows, pending: !!(newInj && newInj.pending), severity: sev, kind: kind }; });
     });
   };
 
@@ -1914,7 +1959,7 @@ hr.sep { border: none; border-top: 1px solid var(--line); margin: 10px 0; }
     switch (name) {
       case "ctx": {
         var list = Object.keys(tokens).filter(function (id) { return /^STA2e/.test(tokens[id].type) && playerSees(tokens[id]); }).map(function (id) {
-          var t = tokens[id]; return { id: id, map: t.map, name: t.name, type: t.type, owner: t.owner, img: "" };
+          var t = tokens[id]; return { id: id, map: t.map, name: t.name, type: t.type, owner: t.owner, pv: t.layer !== "GM" && !t.hidden ? 1 : 0, img: "" };
         });
         var sel = root.MockSelected || ["pc1"];
         out = { isGM: ctxOverride.isGM, player: ctxOverride.isGM ? "GM" : "Player", map: "Bridge", tokens: list,
@@ -2695,44 +2740,9 @@ hr.sep { border: none; border-top: 1px solid var(--line); margin: 10px 0; }
     var res = S.r.result, target = A.tok(res.atk.target), w = currentPersonalWeapon();
     if (!target || !w) return A.toast("Choose a weapon and target.");
     return applyGuard(res, "applied", function () {
-      // Work from the target's current Injuries and Protection, not the ones this window loaded.
-      return A.refreshTokens([target]).then(function () {
-        var piercing = R.hasQuality(w.qualities, "Piercing") || res.extra.piercing;
-        var sev = R.injurySeverity(num(w.severity, 2) + res.extra.severity, target.p.Protection, piercing);
-        var kind = w.injury === "both" ? res.atk.injury : w.injury;
-        var inj = (target.p.Injuries || []).slice();
-        var rows = [], newInj = null;
-        if (A.defeatedOutright(target)) {
-          rows.push(A.esc(target.name) + " is <b>Defeated</b> (" + (kind === "deadly" ? "killed" : "unconscious") + ")" +
-            (target.p.Kind === "Supporting" ? ": a supporting character with no Values can't Avoid Injury." : "."));
-        } else {
-          var av = A.avoidOption(target, sev), injName = w.name + (kind === "deadly" ? " wound" : " stun");
-          // p.292: the target chooses to avoid the Injury or take it. When they can avoid it, it waits for that choice.
-          newInj = { id: A.uid(), name: injName, severity: sev, kind: kind, treated: false, prevDefeated: target.p.Defeated ? 1 : 0 };
-          if (av.ok) newInj.pending = 1;
-          inj.push(newInj);
-          var what = "a <b>" + (kind === "deadly" ? "Deadly" : "Stun") + " Injury, severity " + sev + "</b>" +
-            (target.p.Protection && !piercing ? " (after Protection " + target.p.Protection + ")" : "");
-          if (av.ok) {
-            rows.push(A.esc(target.name) + " is hit: " + what + ".");
-            rows.push("<b>" + A.esc(target.name) + " chooses:</b> avoid it (" + A.esc(String(av.reason).replace(/\.\s*$/, "")) + ") or accept it and be Defeated. The choice appears at the top of the STA 2E window for whoever controls " + A.esc(target.name) +
-              (av.threat ? " (the GM)" : "") + "; it's also on the Character tab's <b>Avoid</b> button.");
-          } else {
-            rows.push(A.esc(target.name) + " suffers " + what + " and is Defeated" + (av.reason ? " (" + A.esc(String(av.reason).replace(/\.\s*$/, "")) + ")" : "") + ".");
-          }
-        }
-        var tch = { Injuries: inj };
-        if (!newInj || !newInj.pending) tch.Defeated = 1;
-        return A.saveToken(target, tch).then(function () {
-          if (!newInj || !newInj.pending) return null;
-          var hit = {}; hit[A.uid()] = { tokenId: target.id, map: target.map, injuryId: newInj.id, target: target.name, injury: newInj.name,
-            severity: newInj.severity, kind: newInj.kind, by: res.name, at: Date.now() };
-          return A.changeHits(hit, null);
-        }).then(function () {
-          res.applied = true;
-          return A.chat(A.card(res.name + " hits " + target.name, w.name, rows, "#b3261e"));
-        });
-      });
+      // The same hit as remote players' attacks: re-reads the target, saves the Injury and the waiting hit, posts the card.
+      return A.applyPersonalHit(res.name, target, w, { extraSeverity: res.extra.severity, piercing: res.extra.piercing, kind: res.atk.injury })
+        .then(function () { res.applied = true; });
     });
   };
 

@@ -70,6 +70,7 @@
     var r = S.roll;
     r.attr = ""; r.dept = ""; r.focus = ""; r.buy = 0; r.perfect = false; r.label = "";
     r.compRange = 1; r.bonusDice = 0; r.bonusMomentum = 0; r.shipDept = ""; r.extendedId = "";
+    r.actionId = ""; r.attack = null;
   }
 
   var pollTimer = null;
@@ -401,6 +402,26 @@
       card.appendChild(h("label", { class: "check" }, h("input", { type: "checkbox", checked: r.useOpposed, onchange: function (e) { r.useOpposed = e.target.checked; render(); } }),
         "Opposed Difficulty " + opp.value + " from " + (opp.fromName || "an opposed roll") + " (instead of the number above)"));
     }
+    if (r.attack) {
+      var tg = (snap.targets || []).filter(function (x) { return x.id !== c.id; });
+      var tsel = h("select", null, [h("option", { value: "" }, "\u2014 pick the target \u2014")].concat(tg.map(function (x) {
+        var o = h("option", { value: x.id }, x.name); if (x.id === r.attack.target) o.selected = true; return o;
+      })));
+      tsel.addEventListener("change", function () { r.attack.target = tsel.value; render(); });
+      var wl = (c.weapons || []).concat([{ name: "Unarmed Strike", injury: "stun", severity: 2 }]);
+      if (!wl.some(function (w) { return w.name === r.attack.weapon; })) r.attack.weapon = wl[0].name;
+      var wsel = h("select", null, wl.map(function (w) {
+        var o = h("option", { value: w.name }, w.name + " (" + (w.injury === "both" ? "Stun or Deadly" : w.injury === "deadly" ? "Deadly" : "Stun") + ", severity " + w.severity + ")");
+        if (w.name === r.attack.weapon) o.selected = true; return o;
+      }));
+      wsel.addEventListener("change", function () { r.attack.weapon = wsel.value; render(); });
+      card.appendChild(h("label", { class: "field" }, "Target", tsel));
+      card.appendChild(h("label", { class: "field" }, "Weapon", wsel));
+      var cw = wl.filter(function (w) { return w.name === r.attack.weapon; })[0];
+      if (cw && cw.injury === "both") card.appendChild(h("div", { class: "seg" }, ["stun", "deadly"].map(function (k) {
+        return h("button", { class: "btn small" + (r.attack.injury === k ? " on" : ""), onclick: function () { r.attack.injury = k; render(); } }, k === "stun" ? "Stun" : "Deadly (+1 Threat)");
+      })));
+    }
     var xs = snap.extended || [];
     if (r.extendedId && !xs.some(function (x) { return x.id === r.extendedId; })) r.extendedId = "";
     if (xs.length) {
@@ -466,16 +487,17 @@
       card.appendChild(h("div", { class: "banner info" }, "Finish the roll above first: spend or save its Momentum, then press Done."));
       return card;
     }
-    var ready = r.attr && r.dept;
+    var ready = r.attr && r.dept && (!r.attack || r.attack.target);
     var tn = ready ? c.attrs[r.attr] + c.depts[r.dept] : 0;
     var busy = pendingCount("roll") > 0;
     card.appendChild(h("button", { class: "btn primary big", disabled: !ready || busy || !S.gmOnline ? true : null, onclick: function () {
       send({ type: "roll", tokenId: c.id, attr: r.attr, dept: r.dept, focus: r.focus, difficulty: r.difficulty, buy: r.buy,
         pay: r.pay, perfect: r.perfect, useMods: r.useMods, label: r.label,
         compRange: r.compRange, bonusDice: r.bonusDice, bonusMomentum: r.bonusMomentum, extendedId: r.extendedId || "", useOpposed: r.useOpposed !== false,
+        actionId: r.attack ? r.actionId : "", atk: r.attack ? { target: r.attack.target, weapon: r.attack.weapon, injury: r.attack.injury } : null,
         awards: rollAwardChoices(c, r).filter(function (x) { return S.rollAwards[x.key]; }).map(function (x) { return x.key; }),
         ship: r.ship && snap.ship ? { id: snap.ship.id, system: r.shipSystem, dept: r.shipDept || r.dept } : null });
-      r.perfect = false; r.buy = 0; r.label = ""; r.bonusDice = 0; r.bonusMomentum = 0; r.compRange = 1; r.extendedId = ""; r.useOpposed = undefined; S.rollAwards = {};
+      r.perfect = false; r.buy = 0; r.label = ""; r.bonusDice = 0; r.bonusMomentum = 0; r.compRange = 1; r.extendedId = ""; r.useOpposed = undefined; r.attack = null; r.actionId = ""; S.rollAwards = {};
     } }, busy ? "Rolling… waiting for the GM's MapTool" : !S.gmOnline ? "The GM's MapTool isn't connected" :
       ready ? "Roll " + (2 + r.bonusDice + r.buy) + "d20" + (r.ship && snap.ship ? " + ship" : "") + " · TN " + tn +
         (r.focus ? " · crit 1–" + (S.rollAwards.StarCross ? 2 : 1) * c.depts[r.dept] : "") : "Pick an attribute and a department"));
@@ -574,6 +596,15 @@
       })));
     }
     if (x.extended) card.appendChild(extendedBox(x, live, busy));
+    if (x.attack) {
+      var ab = h("div", { class: "xbox-card" }, h("div", { class: "row" }, h("b", { class: "grow" }, "Attack on " + x.attack.target),
+        h("span", { class: "sub" }, x.attack.weapon + " \u00b7 " + (x.attack.kind === "deadly" ? "Deadly" : "Stun") + ", severity " + x.attack.severity)));
+      if (x.attack.applied) ab.appendChild(h("div", { class: "sub" }, "Injury applied. " + x.attack.target + " chooses whether to avoid it."));
+      else if (!x.success) ab.appendChild(h("div", { class: "sub" }, "Missed."));
+      else if (live) ab.appendChild(h("div", { class: "row" }, h("span", { class: "sub grow" }, "Buy +1 Severity first if you want it."),
+        h("button", { class: "btn primary small", disabled: busy || !x.attack.canApply ? true : null, onclick: function () { rollAct(x, "attack"); } }, "Apply Injury")));
+      card.appendChild(ab);
+    }
 
     if (live && x.canReroll && picks.length) {
       var row = h("div", { class: "btnrow" });
@@ -700,8 +731,10 @@
     if (!a.attr) notes.push("pick the attribute");
     if (a.needs) notes.push("needs " + a.needs.join(" & "));
     if (a.threat) notes.push("+" + a.threat + " Threat");
-    if (a.effect) notes.push("the GM applies the result in MapTool");
+    if (a.effect && !(a.effect === "personalAttack" && S.snap && S.snap.targets)) notes.push("the GM applies the result in MapTool");
     r.label = a.name; r.actionName = a.name; r.actionNote = notes.join(", ");
+    // A personal attack picks a target and a weapon; the Injury is applied from the result (Remote 0.9.1).
+    if (a.effect === "personalAttack" && S.snap && S.snap.targets) { r.actionId = a.id; r.attack = { target: "", weapon: "", injury: "stun" }; }
     S.view = "sheet";
     render();
     var el = document.getElementById("rollcard");

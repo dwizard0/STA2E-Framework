@@ -1211,6 +1211,27 @@ const VERSION = JSON.parse(fs.readFileSync(path.join(ROOT, "src/STA2e/library.js
     ok(orr.difficulty === 3 && /Opposed 3 \(Kor\)/.test(orr.diffParts.join()) && !(M.lib.Opposed && M.lib.Opposed.value !== undefined), "an opposed Difficulty is this roll's Difficulty, then cleared");
     ok(orr.assistsUsed.join() === "Dr. Yilil" && orr.successes === 4 && !((M.lib.Assists || {}).pc1 || []).length, "a banked assist joins the roll (2 + 2 from the assist's 1) and is used up");
     await A.remoteRunners.rollAction("c1", { rollId: orr.rollId, action: "finish" });
+    // 0.9.1: personal attacks from the phone, on characters players can see
+    M.lib.Momentum = 4; M.lib.Threat = 6; M.lib.Hits = {};
+    Object.assign(M.tokens.npc1.props, { Injuries: "[]", Defeated: 0, Kind: "Notable NPC" });
+    M.tokens.npc1.hidden = true; await A.loadAll();
+    let e91 = ""; try { await A.remoteRunners.roll("c1", { tokenId: "pc1", attr: "Control", dept: "Security", difficulty: 2, actionId: "pc_ranged", atk: { target: "npc1", weapon: "Phaser Type-2", injury: "stun" } }); } catch (e) { e91 = e.message; }
+    ok(!A.remoteSnapshot("c1").targets.some(x => x.id === "npc1") && /target you can see/.test(e91), "a character hidden from players isn't a target, and can't be attacked from the phone");
+    M.tokens.npc1.hidden = false; await A.loadAll();
+    ok(A.remoteSnapshot("c1").targets.some(x => x.id === "npc1"), "once visible, it's on the target list");
+    window.MockDice = [1, 2];
+    const ar = await A.remoteRunners.roll("c1", { tokenId: "pc1", attr: "Control", dept: "Security", difficulty: 2, actionId: "pc_ranged", atk: { target: "npc1", weapon: "Phaser Type-2", injury: "deadly" } });
+    ok(ar.attack && ar.attack.canApply && ar.attack.kind === "deadly" && M.lib.Threat === 7, "a hit with the Deadly choice, which added 1 Threat (" + M.lib.Threat + ")");
+    const sv91 = await A.remoteRunners.rollAction("c1", { rollId: ar.rollId, action: "spend", key: "severity" });
+    ok(sv91.attack.severity === 5, "+1 Severity: 4 to 5");
+    const ap91 = await A.remoteRunners.rollAction("c1", { rollId: ar.rollId, action: "attack" });
+    const ninj = JSON.parse(M.tokens.npc1.props.Injuries);
+    ok(ap91.attack.applied && ninj.length === 1 && ninj[0].pending === 1 && ninj[0].kind === "deadly" && Object.keys(M.lib.Hits).length === 1,
+      "Apply Injury: a Deadly Injury waiting for the GM's choice, the same hit as from the window");
+    e91 = ""; try { await A.remoteRunners.rollAction("c1", { rollId: ar.rollId, action: "attack" }); } catch (e) { e91 = e.message; }
+    ok(/already been applied/.test(e91) && JSON.parse(M.tokens.npc1.props.Injuries).length === 1, "...once");
+    await A.remoteRunners.rollAction("c1", { rollId: ar.rollId, action: "finish" });
+    M.tokens.npc1.props.Injuries = "[]"; M.lib.Hits = {}; M.tokens.npc1.props.Kind = "Notable NPC";
     // 0.8.2: awards that always apply (Exploration Guide p.17) have nothing to use
     M.tokens.pc1.props.Awards = JSON.stringify([held("RigelCup")]); await A.loadAll();
     const rc = A.remoteSnapshot("c1").characters[0].awards[0];
@@ -1374,10 +1395,14 @@ const VERSION = JSON.parse(fs.readFileSync(path.join(ROOT, "src/STA2e/library.js
       await p3.click("nav button:has-text('Actions')");
       await p3.click("nav.tabs.wrap button:has-text('Helm')");
       await waitFor(async () => /Evasive Action/.test(await text()));
-      await p3.click("section.card.action:has-text('Evasive Action') >> nth=0 >> button:has-text('Use')");
+      await p3.click("section.card.action:has(b:text-is('Evasive Action')) button:has-text('Use')");
       okp(await waitFor(() => gm(() => /evasive/.test(MockBackend.tokens.ship1.props.Effects || ""))), "Use on Evasive Action puts it on the active ship");
       await gm(() => { MockBackend.tokens.ship1.props.Effects = "[]"; App.X.lastSnapAt = 0; });
-      await p3.click("nav button:has-text('Roll & sheet')");
+      await p3.click("nav.tabs.wrap button:has-text('Personal Combat')");
+      await p3.click("section.card.action:has(b:text-is('Ranged Attack')) button:has-text('Roll')");
+      okp(await waitFor(() => p3.evaluate(() => { const l = [...document.querySelectorAll("label.field")].find(x => /^Target/.test(x.textContent)); return !!l && [...l.querySelectorAll("option")].some(o => /Jem'Hadar/.test(o.textContent)); })),
+        "Ranged Attack from the Actions tab asks for a target players can see");
+      await p3.evaluate(() => { window.STAPlayer.S.roll.attack = null; window.STAPlayer.S.roll.actionId = ""; });
       await gm(() => { MockBackend.lib.Settings = { freeDiceCheap: true }; MockBackend.lib.Momentum = 2; App.X.lastSnapAt = 0; });
       await waitFor(() => p3.evaluate(() => !!(window.STAPlayer.S.snap && window.STAPlayer.S.snap.settings && window.STAPlayer.S.snap.settings.freeDiceCheap)));
       await p3.click(".grid.attrs .tile:has-text('Control')");
