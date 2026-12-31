@@ -1,5 +1,34 @@
 # Changelog
 
+## Core 1.10.0 / Remote 0.8.2
+
+Reputation rolls at the end of a mission, Reputation for social tasks, rules the window didn't handle yet, and the Exploration Guide's awards.
+
+### Reputation (Core Rulebook pp.169-175)
+- **Mission end: Reputation rolls** on the GM tab. Pick a main character, tick the mission's positive and negative influences (paraphrased from p.171, plus counters for your own questions), and roll: target number 7 + Reputation, Difficulty = negative influences, one d20 per positive influence with no limit, 2 successes at or under Reputation. Reprimands left over widen the complication range, from 20 up to 15-20 (p.172).
+- **Acclaim** is spent there and then: raise Reputation (once per adventure), buy an award from the catalog, commend another main character (one more positive influence on their roll), promotion, elevation, status (with a trait added to the character), or a favor. What's left when you finish is lost.
+- **Reprimands** go onto the character's total: reduce Reputation (once per adventure), be stripped of an award, shame by association (one more negative influence on everyone who hasn't rolled), detention, demotion, status, antipathy or a court martial. What's left stays on record.
+- Each roll and spend is posted to chat. Results are kept for the mission, so no one rolls twice; Start Mission clears them.
+- **Roll tab:** a main character can use **Reputation instead of the department** when convincing someone who knows them only by reputation (p.169). The roll card says "Presence + Reputation".
+
+### Rules
+- **Evasive Action and Attack Pattern are counted in an attack's Difficulty** (p.302): +1 for an evading ship's own attacks and rams, -1 against a ship flying an Attack Pattern. Not the -1 when the pilot who took Attack Pattern has the Attack Run talent.
+- **Complications may reduce damage and Impact** (pp.270, 307): the result card has a control for how many do. By default all of them, as before.
+- **Technical Expertise** (p.150): when the ship assists with Computers or Sensors, click its die to have the free re-roll take it instead of one of yours.
+- **Warnings before rolling:** as a Defeated or Dying character; with a ship that has critical damage or is destroyed; a weapons attack with the weapons not armed. They don't stop the roll: the GM may have a reason.
+- **DESTROYED:** a ship that takes a breach after critical damage is flagged as destroyed, in the attack's chat card, on the Ship tab and on the token's stat sheet (p.311). Rams show critical damage and destruction too.
+- **End scene** first shows what it will do. It warns about Dying characters (they die at the end of the scene without medical attention, p.292), removes the Stun Injuries of characters no longer Defeated (you can untick that), and removes waiting hits whose token or Injury is gone. Hits still waiting for an answer stay.
+- **Foundry VTT import:** a starship's tractor beam strength comes from the builder's export, instead of always Scale - 1.
+
+### The Exploration Guide's awards (p.17)
+- The Carrington Award (nominee 2, winner 5), Daystrom Award, Nobel Prize, Rigel Cup and Zee-Magnees Prize are in the catalog.
+- **Daystrom Award:** +3 bonus Momentum is offered on a success with its focus, once per mission.
+- **Carrington Award:** +1 Impact on Medicine tasks toward an extended task.
+- The Carrington Award and the Rigel Cup always apply, so they show "Always applies" and have no Use button, in the window and on the player page.
+
+### Remote add-on (0.8.2) and player page
+- Remote players get the same Daystrom Award offer on their results, and awards that always apply can't be "used". Update the player page with the relay: it shows them as "Always applies".
+
 ## Core 1.9.1 / Remote 0.8.1 / Relay 4
 
 Fixes from the third review, privacy in the relay's lobby, and the MIT license.
