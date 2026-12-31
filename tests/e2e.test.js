@@ -163,8 +163,8 @@ const VERSION = JSON.parse(fs.readFileSync(path.join(ROOT, "src/STA2e/library.js
     await until(() => !box().checked || true); A.render();
     box().click(); await until(() => Number(M.tokens.ship1.props.ShieldsRaised) === 1);
     ok(Number(M.tokens.ship1.props.Shields) === 10, "raised: back to 10, not full 16 (got " + M.tokens.ship1.props.Shields + ")");
-    S.tab = "gm"; A.render(); btn(/^End scene$/).click();
-    await until(() => Number(M.tokens.ship1.props.Shields) === 16);
+    S.tab = "gm"; S.endScenePrep = false; A.render(); btn(/^End scene\u2026$/).click(); btn(/^End the scene$/).click();
+    await until(() => /Scene ends/.test((M.log[M.log.length - 1] || {}).html || "")); await new Promise(r => setTimeout(r, 50));
     ok(Number(M.tokens.ship1.props.Shields) === 16 && M.tokens.ship1.props.ShieldsLowered === "", "new scene: shields to max (" + M.tokens.ship1.props.Shields + ")");
 
     // ---- 7. Reroute: all complications on the task double ----
@@ -359,8 +359,8 @@ const VERSION = JSON.parse(fs.readFileSync(path.join(ROOT, "src/STA2e/library.js
 
     M.ctx.isGM = true; await A.reload();
     M.lib.Assists = { pc1: [{ id: "old", fromId: "pc2", fromName: "Dr. Yilil", tn: 10, critMax: 1, dice: [3], at: 3 }] }; await A.refreshPools();
-    S.tab = "gm"; A.render();
-    btn(/^End scene$/).click(); await until(() => !Object.keys(M.lib.Assists || {}).length);
+    S.tab = "gm"; S.endScenePrep = false; A.render();
+    btn(/^End scene\u2026$/).click(); btn(/^End the scene$/).click(); await until(() => /Scene ends/.test((M.log[M.log.length - 1] || {}).html || "")); await new Promise(r => setTimeout(r, 50));
     ok(!Object.keys(M.lib.Assists || {}).length && !(M.lib.Opposed && M.lib.Opposed.value !== undefined), "End Scene clears banked assists and the opposed Difficulty");
     // Done on a successful extended roll marks the progress when "Mark N spaces" wasn't pressed.
     M.ctx.isGM = true;
@@ -929,6 +929,130 @@ const VERSION = JSON.parse(fs.readFileSync(path.join(ROOT, "src/STA2e/library.js
     S.tab = "actions"; S.actGroup = "Momentum Spends"; A.render();
     ok(/at most 3 per character from one task/.test(document.body.textContent), "Momentum spends: Recover Stress says 3 per character");
     await fresh(true);
+
+    // ---- 19. 1.10.0: Reputation rolls, Reputation for social tasks, rules gaps, the Exploration Guide's awards ----
+    const pc2Props19 = Object.assign({}, M.tokens.pc2.props);
+    const card19 = (re) => [...document.querySelectorAll(".card")].find(c => re.test(c.querySelector("h3") ? c.querySelector("h3").textContent : ""));
+    const repCard = () => card19(/^Mission end: Reputation rolls/);
+    const inCard = (card, re) => [...card.querySelectorAll("button")].find(b => re.test(b.textContent));
+    const tick = (i) => { const b = [...repCard().querySelectorAll("input[type=checkbox]")][i]; b.checked = true; b.dispatchEvent(new Event("change")); };
+    M.lib.Mission = 7; M.lib.RepRolls = {};
+    Object.assign(M.tokens.pc1.props, { Reputation: 3, Reprimands: 0, Awards: "[]", AwardUses: "{}" });
+    Object.assign(M.tokens.pc2.props, { Reputation: 3, Reprimands: 0 });
+    await A.reload(); S.tab = "gm"; S.rep = null; A.render();
+    inCard(repCard(), /^Lt\. Jordan Vale/).click();
+    [0, 2, 5].forEach(tick); tick(7 + 6);   // three positive influences, one negative
+    ok(/Target number 10 \(7 \+ Reputation 3\), Difficulty 1, 3d20/.test(repCard().textContent), "Reputation roll: TN 7 + Reputation, Difficulty from negative influences, a die per positive one");
+    window.MockDice = [2, 9, 20];
+    inCard(repCard(), /^Roll 3d20 for Lt\. Jordan Vale$/).click(); await sleep(500);
+    const rr19 = (M.lib.RepRolls.rolls || {}).pc1 || {};
+    ok(rr19.successes === 3 && rr19.acclaim === 2 && rr19.success === true, "...a 2 at or under Reputation counts twice: 3 successes vs 1, 2 Acclaim (" + JSON.stringify(rr19.dice) + ")");
+    ok(/Reputation roll/.test(M.log[M.log.length - 1].html), "...posted to chat");
+    ok(inCard(repCard(), /^Increase Reputation to 4 \(4\)$/).disabled, "raising Reputation to 4 costs 4 Acclaim: not enough");
+    const csel = [...repCard().querySelectorAll("select")].find(s => [...s.options].some(o => o.value === "pc2"));
+    csel.value = "pc2"; csel.dispatchEvent(new Event("change"));
+    inCard(repCard(), /^Commend another \(1\)$/).click(); await sleep(500);
+    ok(M.lib.RepRolls.extra.pc2.pos === 1 && M.lib.RepRolls.rolls.pc1.acclaimLeft === 1, "commending another: 1 Acclaim for one more positive influence on their roll");
+    inCard(repCard(), /^Finish Lt\. Jordan Vale/).click(); await sleep(500);
+    ok(M.lib.RepRolls.rolls.pc1.finished && M.lib.RepRolls.rolls.pc1.acclaimLeft === 0, "finishing loses the Acclaim left");
+    inCard(repCard(), /^Dr\. Yilil/).click();
+    [7, 8, 9].forEach(tick);
+    ok(/\+1 positive \(commended\)/.test(repCard().textContent) && /Difficulty 3, 1d20/.test(repCard().textContent), "the commendation is a positive influence on Dr. Yilil's roll");
+    window.MockDice = [20];
+    inCard(repCard(), /^Roll 1d20 for Dr\. Yilil$/).click(); await sleep(500);
+    ok(Number(M.tokens.pc2.props.Reprimands) === 4 && M.lib.RepRolls.rolls.pc2.gained === 4, "failed by 3 with a 20: 4 Reprimands on the character (" + M.tokens.pc2.props.Reprimands + ")");
+    inCard(repCard(), /^Reduce Reputation to 2 \(3\)$/).click(); await sleep(500);
+    ok(Number(M.tokens.pc2.props.Reputation) === 2 && Number(M.tokens.pc2.props.Reprimands) === 1, "Reduce Reputation costs the rating held: 3 Reprimands");
+    ok(inCard(repCard(), /^Reduce Reputation to 1/).disabled && !inCard(repCard(), /^Roll \d+d20 for Dr\. Yilil/), "...once per adventure, and no second roll");
+    M.lib.Mission = 8; await A.refreshPools(); A.render();
+    ok(!/\u2713|\u2717/.test(repCard().textContent), "the next mission starts with no results");
+    M.tokens.pc1.props = Object.assign({}, pc1Props); M.tokens.pc2.props = Object.assign({}, pc2Props19);
+    // Reputation instead of the department (p.169).
+    await fresh(true);
+    M.tokens.pc1.props.Reputation = 5; await A.reload();
+    A.newRoll("pc1"); Object.assign(S.r, { attr: "Presence", dept: "Command", baseDiff: 1 }); S.tab = "roll"; A.render();
+    const repBox = [...document.querySelectorAll("label")].find(l => /Use Reputation \(5\) instead of the department/.test(l.textContent));
+    repBox.querySelector("input").click();
+    ok(/Target #16/.test(document.body.textContent), "Reputation instead of the department: Presence 11 + Reputation 5");
+    window.MockDice = [1, 2]; await A.doRoll();
+    ok(S.r.result.tn === 16 && S.r.result.useRep && /Presence \+ Reputation/.test(document.body.textContent), "...on the roll and its card");
+    S.r.result = null; M.tokens.pc1.props = Object.assign({}, pc1Props);
+    // Warnings before rolling.
+    M.tokens.pc1.props.Defeated = 1; await A.reload(); A.newRoll("pc1"); Object.assign(S.r, { attr: "Control", dept: "Engineering" }); A.render();
+    ok(/Lt\. Jordan Vale is Defeated and can't take actions until revived/.test(document.body.textContent), "warning: rolling as a Defeated character");
+    M.tokens.pc1.props.Defeated = 0; M.tokens.ship1.props.WeaponsArmed = 0; await A.reload();
+    A.startAction(A.actionById("tac_fire_energy")); S.r.tokenId = "pc1"; S.r.atk.target = "ship2"; A.render();
+    ok(/weapons aren't armed/.test(document.body.textContent), "warning: a weapons attack with the weapons not armed");
+    M.tokens.ship1.props.Breaches = JSON.stringify({ Structure: { count: 5, patched: false } }); await A.reload(); A.render();
+    ok(/U\.S\.S\. Veritas has critical damage/.test(document.body.textContent), "warning: a ship with critical damage attacking");
+    // Evasive Action and Attack Pattern in an attack's Difficulty (p.302).
+    M.tokens.ship1.props.Breaches = "{}"; M.tokens.ship1.props.WeaponsArmed = 1;
+    M.tokens.ship1.props.Effects = JSON.stringify([{ key: "evasive", label: "Evasive Action" }]);
+    M.tokens.ship2.props.Effects = JSON.stringify([{ key: "attackPattern", label: "Attack Pattern" }]);
+    await A.reload(); A.startAction(A.actionById("tac_fire_energy")); S.r.tokenId = "pc1"; S.r.atk.target = "ship2"; A.render();
+    ok(/\+1 Evasive Action \(U\.S\.S\. Veritas\)/.test(document.body.textContent) && /-1 Attack Pattern \(Klingon Bird-of-Prey\)/.test(document.body.textContent),
+      "an evading ship's attack is +1 Difficulty; attacking a ship in an Attack Pattern is -1");
+    M.tokens.ship2.props.Effects = JSON.stringify([{ key: "attackPattern", label: "Attack Pattern", attackRun: 1 }]); await A.reload(); A.render();
+    ok(!/-1 Attack Pattern/.test(document.body.textContent), "...not when its pilot has Attack Run");
+    M.tokens.pc1.props.Talents = JSON.stringify(["Technical Expertise", "Attack Run"]); M.tokens.ship1.props.Effects = "[]"; await A.reload();
+    S.r.tokenId = "pc1"; A.useAction(A.actionById("helm_pattern")); await sleep(400);
+    ok(JSON.parse(M.tokens.ship1.props.Effects).some(e => e.key === "attackPattern" && e.attackRun), "Attack Pattern taken by a pilot with Attack Run says so");
+    M.tokens.pc1.props = Object.assign({}, pc1Props);
+    // Complications may reduce damage: the GM can keep them for something else (p.307).
+    await fresh(true); M.tokens.ship1.props.WeaponsArmed = 1; await A.reload();
+    A.startAction(A.actionById("tac_fire_energy")); S.r.tokenId = "pc1"; S.r.atk.target = "ship2"; window.MockDice = [1, 20, 3]; await A.doRoll();
+    ok(A.compsAgainst(S.r.result) === 1, "by default the complication reduces damage");
+    [...[...document.querySelectorAll(".row")].find(r => /^Complications reducing damage/.test(r.textContent)).querySelectorAll(".stepper button")][0].click();
+    ok(A.compsAgainst(S.r.result) === 0, "...the GM can choose not to");
+    window.MockDice = [10]; await A.applyShipAttack();
+    ok(!/for complications/.test(M.log[M.log.length - 1].html), "...and the damage isn't reduced");
+    S.r.result = null;
+    // Technical Expertise: the ship's die when Computers or Sensors assists (p.150).
+    A.newRoll("pc1"); Object.assign(S.r, { attr: "Reason", dept: "Engineering", baseDiff: 1, ship: { use: true, id: "ship1", system: "Computers", dept: "" } });
+    window.MockDice = [5, 6, 19]; await A.doRoll();
+    ok(/Technical Expertise: click to re-roll it instead/.test(document.body.textContent), "Technical Expertise: the ship's die can be picked when Computers assists");
+    [...document.querySelectorAll(".die.helper")][0].click();
+    window.MockDice = [1]; await A.rerollPicked("free");
+    ok(S.r.result.shipRoll.die === 1 && S.r.result.dice[0] === 5 && S.r.result.dice[1] === 6, "...and the free re-roll takes it, leaving yours");
+    S.r.result = null;
+    // Destroyed: a breach after critical damage (p.311).
+    ok(/DESTROYED/.test(A.damageStateRows(A.tok("ship2"), { Scale: 3, Breaches: { Structure: { count: 5 } } }).join("")) &&
+      /CRITICAL DAMAGE/.test(A.damageStateRows(A.tok("ship2"), { Scale: 3, Breaches: { Structure: { count: 4 } } }).join("")), "critical damage, then DESTROYED with the next breach");
+    // End Scene says what it will do first (p.292).
+    await fresh(true);
+    M.tokens.pc1.props.Defeated = 1; M.tokens.pc1.props.Injuries = JSON.stringify([{ id: "d1", name: "Disruptor", severity: 3, kind: "deadly", treated: false }]);
+    M.tokens.pc2.props.Injuries = JSON.stringify([{ id: "s1", name: "Phaser stun", severity: 2, kind: "stun", treated: false }]);
+    M.lib.Hits = { hX: { tokenId: "gone", injuryId: "x", target: "Gone", by: "Someone" } };
+    await A.reload(); S.tab = "gm"; S.endScenePrep = false; S.clearStun = undefined; A.render();
+    btn(/^End scene\u2026$/).click();
+    const es = document.body.textContent;
+    ok(/Dying: Lt\. Jordan Vale/.test(es) && /Remove the Stun Injuries of Dr\. Yilil/.test(es) && /1 waiting hit on a token or Injury that's gone/.test(es),
+      "End scene first lists Dying characters, Stun Injuries to clear and stale hits");
+    btn(/^End the scene$/).click(); await until(() => /Scene ends/.test((M.log[M.log.length - 1] || {}).html || "")); await sleep(100);
+    ok(JSON.parse(M.tokens.pc2.props.Injuries).length === 0 && JSON.parse(M.tokens.pc1.props.Injuries).length === 1 && !M.lib.Hits.hX && /Dying/.test(M.log[M.log.length - 1].html),
+      "...then clears the Stun Injury, keeps the Deadly one, removes the stale hit, and warns in chat");
+    // The Exploration Guide's awards: Daystrom on a result, the Carrington Award on Impact, passive awards have no Use.
+    await fresh(true);
+    M.tokens.pc1.props.Awards = JSON.stringify([{ key: "DaystromAward", name: "Daystrom Award (Computers)", detail: "Computers", count: 1 }, held("RigelCup"), held("CarringtonWinner")]);
+    M.tokens.pc1.props.AwardUses = "{}"; M.lib.Mission = 9; await A.reload();
+    A.newRoll("pc1"); Object.assign(S.r, { attr: "Reason", dept: "Engineering", focus: "Computers", baseDiff: 1 }); window.MockDice = [9, 9]; await A.doRoll();
+    ok(!!btn(/^Daystrom Award: \+3 bonus Momentum$/), "Daystrom Award offered on a success with its focus");
+    await A.resultAward("DaystromAward", "momentum");
+    ok(S.r.result.bonusLeft >= 3, "...+3 bonus Momentum");
+    S.r.result = null;
+    S.tab = "character"; S.charId = "pc1"; A.render();
+    const rigel = [...document.querySelectorAll(".awardrow")].find(r => /Rigel Cup/.test(r.textContent));
+    ok(/Always applies/.test(rigel.textContent) && !/\bUse\b/.test(rigel.textContent) && /Exploration Guide p\.17/.test(rigel.textContent), "the Rigel Cup always applies: no Use button, Exploration Guide p.17");
+    M.lib.Extended = { list: [{ id: "m1", kind: "task", name: "Cure the plague", track: 10, progress: 0, difficulty: 0, resistance: 0, breakthroughs: false, log: [] }] };
+    await A.refreshPools(); A.startExtended("m1"); Object.assign(S.r, { tokenId: "pc1", attr: "Reason", dept: "Medicine" }); window.MockDice = [1, 2]; await A.doRoll();
+    ok(/\+1 Carrington Award/.test(document.body.textContent), "Carrington Award: +1 Impact on a Medicine extended task");
+    S.r.result = null; M.lib.Extended = { list: [] };
+    M.tokens.pc1.props = Object.assign({}, pc1Props);
+    // Foundry import: the tractor beam's strength comes from the builder's export.
+    const tr19 = Importer.parseStarship({ name: "Probe", type: "starship", system: { scale: 4 }, items: [{ type: "starshipweapon2e", name: "Tractor Beam", system: { damage: 5 } }] });
+    const tr19b = Importer.parseStarship({ name: "Probe", type: "starship", system: { scale: 4 }, items: [] });
+    ok(tr19.props.TractorStrength === 5 && tr19b.props.TractorStrength === 3, "Foundry import: tractor strength from the builder (5), else Scale - 1 (" + tr19.props.TractorStrength + ", " + tr19b.props.TractorStrength + ")");
+    await fresh(true);
     return out;
   }, VERSION);
   results.forEach(l => console.log(l));
@@ -1045,6 +1169,12 @@ const VERSION = JSON.parse(fs.readFileSync(path.join(ROOT, "src/STA2e/library.js
     M.tokens.pc1.props.Awards = "[]"; M.tokens.pc1.props.AwardUses = "{}"; M.lib.Hits = {};
     await A.loadAll();
 
+    // 0.8.2: awards that always apply (Exploration Guide p.17) have nothing to use
+    M.tokens.pc1.props.Awards = JSON.stringify([held("RigelCup")]); await A.loadAll();
+    const rc = A.remoteSnapshot("c1").characters[0].awards[0];
+    err = ""; try { await A.remoteRunners.award("c1", { tokenId: "pc1", key: "RigelCup" }); } catch (e) { err = e.message; }
+    ok(rc.passive === true && rc.left === 0 && rc.source === "EXP" && /always applies/.test(err), "the Rigel Cup is marked as always applying, and Use is refused");
+    M.tokens.pc1.props.Awards = "[]"; await A.loadAll();
     // 0.8.1: re-rolls come first; the snapshot carries the dice house rule; an old STA 2E add-on is flagged
     M.lib.Threat = 6; M.lib.Momentum = 0; window.MockDice = [1, 20];
     const rr = await A.remoteRunners.roll("c1", { tokenId: "pc1", attr: "Control", dept: "Engineering", difficulty: 1 });
@@ -1157,7 +1287,7 @@ const VERSION = JSON.parse(fs.readFileSync(path.join(ROOT, "src/STA2e/library.js
         const X = App.X, M = MockBackend, cid = Object.keys(X.assign)[0];
         X.assign[cid].tokens = [{ id: "pc1", map: "Bridge" }];
         const held = (k) => ({ key: k, name: Rules.awardByKey(k).name, detail: "", count: 1 });
-        M.tokens.pc1.props.Awards = JSON.stringify([held("StarCross"), held("LegionOfHonor"), held("KaragiteOrderOfHeroism"), held("GrankiteOrderOfTactics")]);
+        M.tokens.pc1.props.Awards = JSON.stringify([held("StarCross"), held("LegionOfHonor"), held("KaragiteOrderOfHeroism"), held("GrankiteOrderOfTactics"), held("RigelCup")]);
         M.tokens.pc1.props.AwardUses = "{}"; M.lib.Mission = 7; M.lib.Momentum = 2;
         M.tokens.pc1.props.Injuries = JSON.stringify([{ id: "inj-pp", name: "Disruptor", severity: 3, kind: "stun", treated: false, prevDefeated: 0, pending: 1 }]);
         M.lib.Hits = { pp: { tokenId: "pc1", map: "Bridge", injuryId: "inj-pp", target: "Lt. Jordan Vale", by: "Jem'Hadar" } };
@@ -1170,6 +1300,8 @@ const VERSION = JSON.parse(fs.readFileSync(path.join(ROOT, "src/STA2e/library.js
       await p3.goto(join);
       okp(await waitFor(async () => /Lt\. Jordan Vale is hit/.test(await text())), "the hit card appears, with the awards on the sheet");
       okp(/Avoid free: Karagite Order of Heroism/.test(await text()) && /Grankite Order of Tactics/.test(await text()), "...offering the Karagite Order, and listing the awards");
+      okp(await p3.evaluate(() => { const r = [...document.querySelectorAll(".row.award")].find(x => /Rigel Cup/.test(x.textContent)); return !!r && /Always applies/.test(r.textContent) && !r.querySelector(".btn"); }),
+        "an award that always applies shows so, with no Use button");
       await p3.click("text=Avoid free: Karagite Order of Heroism");
       okp(await waitFor(() => gm(() => !Object.keys(MockBackend.lib.Hits).length && JSON.parse(MockBackend.tokens.pc1.props.Injuries).length === 0)), "Karagite: the hit is answered from the phone, no Stress taken");
       okp(await gm(() => Number(MockBackend.tokens.pc1.props.Stress) === 0), "...Stress still 0");

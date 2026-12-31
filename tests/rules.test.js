@@ -133,11 +133,63 @@ test("ranked names still match: Exo-Plating [x2] counts once per name", (R) => {
 });
 
 // ---- Starfleet awards (Core Rulebook pp.173-175), as the STA builder exports them ----
-test("eleven awards, the same keys and costs as the builder", (R) => {
-  assert.strictEqual(R.AWARDS.length, 11);
+test("the Core Rulebook's eleven awards, the same keys and costs as the builder", (R) => {
+  assert.strictEqual(R.AWARDS.filter((a) => a.source !== "EXP").length, 11);
   assert.strictEqual(R.awardByKey("MedalOfHonor").cost, 5);
   assert.strictEqual(R.awardByKey("MedalOfHonor").repeatable, true);
   assert.strictEqual(R.awardByKey("PalmLeafPeaceMission").needsDetail, true);
+  assert.strictEqual(R.awardSource(R.awardByKey("StarCross")), "Core Rulebook p.174");
+});
+test("the Exploration Guide's awards (p.17): costs, focus details, and the two that always apply", (R) => {
+  const exp = R.AWARDS.filter((a) => a.source === "EXP").map((a) => a.key + ":" + a.cost);
+  assert.deepStrictEqual(exp, ["CarringtonNominee:2", "CarringtonWinner:5", "DaystromAward:4", "NobelPrize:3", "RigelCup:3", "ZeeMagneesPrize:4"]);
+  assert.strictEqual(R.awardByKey("DaystromAward").needsDetail, true);
+  assert.strictEqual(R.awardPassive("RigelCup"), true);
+  assert.strictEqual(R.awardPassive("CarringtonWinner"), true);
+  assert.strictEqual(R.awardPassive("DaystromAward"), false);
+  assert.strictEqual(R.awardSource(R.normalizeAwards([{ key: "NobelPrize", detail: "Physics" }])[0]), "Exploration Guide p.17");
+});
+
+// ---- Reputation roll (pp.171-172) ----
+test("Reputation roll: TN 7 + Reputation, 2 successes at or under Reputation, Acclaim over the Difficulty", (R) => {
+  const ev = R.evaluateReputation({ reputation: 3, reprimands: 0, dice: [2, 10, 11, 20], difficulty: 2 });
+  assert.strictEqual(ev.tn, 10);
+  assert.deepStrictEqual(ev.dice.map((d) => d.successes), [2, 1, 0, 0]);
+  assert.strictEqual(ev.successes, 3);
+  assert.strictEqual(ev.success, true);
+  assert.strictEqual(ev.acclaim, 1);
+  assert.strictEqual(ev.reprimands, 0);
+  assert.strictEqual(ev.complications, 1);   // a 20 only matters on a failure
+});
+test("Reputation roll failed: a Reprimand per success short, plus one per complication", (R) => {
+  const ev = R.evaluateReputation({ reputation: 2, reprimands: 0, dice: [5, 20], difficulty: 4 });
+  assert.strictEqual(ev.successes, 1);
+  assert.strictEqual(ev.success, false);
+  assert.strictEqual(ev.acclaim, 0);
+  assert.strictEqual(ev.reprimands, 3 + 1);
+});
+test("Reprimands left over widen the complication range, at most 15-20 (p.172)", (R) => {
+  assert.deepStrictEqual([0, 1, 2, 3, 4, 5, 9].map(R.reprimandFloor), [20, 19, 18, 17, 16, 15, 15]);
+  const ev = R.evaluateReputation({ reputation: 3, reprimands: 2, dice: [18, 17], difficulty: 1 });
+  assert.strictEqual(ev.complications, 1);
+  assert.strictEqual(ev.reprimands, 1 + 1);
+});
+test("Reputation roll with no positive influences: no dice, a failure if any are negative", (R) => {
+  assert.strictEqual(R.evaluateReputation({ reputation: 3, dice: [], difficulty: 0 }).success, true);
+  const ev = R.evaluateReputation({ reputation: 3, dice: [], difficulty: 2 });
+  assert.strictEqual(ev.success, false);
+  assert.strictEqual(ev.reprimands, 2);
+});
+test("Reputation 0 never scores 2 successes; spend lists cover pp.172 and 175", (R) => {
+  assert.deepStrictEqual(R.evaluateReputation({ reputation: 0, dice: [1, 7, 8], difficulty: 0 }).dice.map((d) => d.successes), [1, 1, 0]);
+  assert.strictEqual(R.REPUTATION_POSITIVE.length, 7);
+  assert.strictEqual(R.REPUTATION_NEGATIVE.length, 10);
+  assert.deepStrictEqual(R.ACCLAIM_SPENDS.map((s) => s.key), ["reputation", "award", "commend", "promotion", "elevation", "status", "favor"]);
+  assert.strictEqual(R.REPRIMAND_SPENDS.filter((s) => s.key === "courtMartial")[0].cost, 5);
+});
+test("a ship is destroyed by a breach after critical damage (p.311)", (R) => {
+  const ship = (n) => ({ Scale: 4, Breaches: { Structure: { count: n } } });
+  assert.deepStrictEqual([4, 5, 6].map((n) => [R.criticalDamage(ship(n)), R.shipDestroyed(ship(n))]), [[false, false], [true, false], [true, true]]);
 });
 test("award names take their detail", (R) => {
   assert.strictEqual(R.awardName("Palm Leaf of (X) Peace Mission", "Axanar"), "Palm Leaf of Axanar Peace Mission");
@@ -189,6 +241,12 @@ opsTest("Difficulty: base, GM modifiers, one-time use, Fatigued", (O) => {
   assert.strictEqual(O.taskDifficulty({ base: 0, persistent: { value: -2 }, useMods: true }).total, 0);   // never below 0
   assert.strictEqual(O.taskDifficulty({ base: 3, baseLabel: "Opposed 3 (Kor)" }).parts[0], "Opposed 3 (Kor)");
 });
+opsTest("situational modifiers such as Evasive Action and Attack Pattern (p.302)", (O) => {
+  const d = O.taskDifficulty({ base: 2, extra: [{ value: 1, reason: "Evasive Action (Veritas)" }, { value: -1, reason: "Attack Pattern (Warbird)" }] });
+  assert.strictEqual(d.total, 2);
+  assert.deepStrictEqual(d.parts, ["Base 2", "+1 Evasive Action (Veritas)", "-1 Attack Pattern (Warbird)"]);
+  assert.strictEqual(O.taskDifficulty({ base: 0, extra: [{ value: -1, reason: "Attack Pattern" }] }).total, 0);
+});
 opsTest("Surgeons' Decoration: -2, minimum 1, only above 1 (p.175)", (O) => {
   const a = O.taskDifficulty({ base: 4, surgeons: true });
   assert.strictEqual(a.total, 2);
@@ -231,6 +289,19 @@ opsTest("awards on a result: Legion of Honor and Medal of Honor", (O) => {
   assert.deepStrictEqual(offer({ success: true, sac: true, comps: [] }), []);   // success at a cost is not a success
   assert.deepStrictEqual(offer({ success: true, comps: [], awardResult: { MedalOfHonor: true } }), ["LegionOfHonor:momentum"]);
   assert.deepStrictEqual(offer({ mode: "assist", success: true, comps: ["open"] }), []);
+});
+opsTest("the Daystrom Award: +3 bonus Momentum on a success with its focus (Exploration Guide p.17)", (O) => {
+  const p = { Awards: [{ key: "DaystromAward", name: "Daystrom Award (Warp Theory)", detail: "Warp Theory", count: 1 }], AwardUses: {} };
+  const offer = (res) => O.resultAwards(p, 1, res).map((x) => x.key);
+  assert.deepStrictEqual(offer({ success: true, focus: "warp theory", comps: [] }), ["DaystromAward"]);
+  assert.deepStrictEqual(offer({ success: true, focus: "Xenobiology", comps: [] }), []);
+  assert.deepStrictEqual(offer({ success: true, focus: "", comps: [] }), []);
+  assert.deepStrictEqual(offer({ success: false, focus: "Warp Theory", comps: [] }), []);
+  const res = { success: true, focus: "Warp Theory", comps: [], bonusLeft: 0 };
+  assert.strictEqual(O.applyResultAward(res, "DaystromAward", "momentum"), "gains 3 bonus Momentum");
+  assert.strictEqual(res.bonusLeft, 3);
+  const used = Object.assign({}, p, { AwardUses: O.awardUseChange(p, 1, "DaystromAward") });
+  assert.deepStrictEqual(O.resultAwards(used, 1, { success: true, focus: "Warp Theory", comps: [] }), []);
 });
 opsTest("applying a result award changes the result once", (O) => {
   const res = { success: true, comps: ["bought", "open"], bonusLeft: 1 };

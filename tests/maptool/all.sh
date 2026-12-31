@@ -33,3 +33,5 @@ step gm t9-gm; step pl t9-pl
 step gm t10-gm; step pl t10-pl; step gm t10-gm-hit; step pl t10-pl-hit; step gm t10-gm-mission
 # Hidden extended tasks and the double-click guard (1.9.1)
 step gm t11-gm; step pl t11-pl; step gm t11-gm2
+# Reputation rolls, Reputation for social tasks, the Exploration Guide's awards, End scene, helm effects (1.10.0)
+step gm t12-gm; step pl t12-pl; step gm t12-gm2

@@ -311,13 +311,15 @@
         card.appendChild(h("div", { class: "row award" },
           h("button", { class: "fold small", onclick: function () { S.awardOpen = open ? "" : c.id + ":" + key; render(); } }, (open ? "\u25be " : "\u25b8 ") + a.name + (a.count > 1 ? " (x" + a.count + ")" : "")),
           h("span", { class: "grow" }),
-          h("span", { class: "chip" + (a.left ? " ok" : "") }, a.left ? (a.left > 1 ? a.left + " left" : "Ready") : "Used"),
-          h("button", { class: "btn small", disabled: !a.left || pendingCount("award") || !S.gmOnline ? true : null,
+          // Some awards (the Carrington Award, the Rigel Cup) always apply: nothing to use.
+          a.passive ? h("span", { class: "chip ok" }, "Always applies") :
+            h("span", { class: "chip" + (a.left ? " ok" : "") }, a.left ? (a.left > 1 ? a.left + " left" : "Ready") : "Used"),
+          a.passive ? null : h("button", { class: "btn small", disabled: !a.left || pendingCount("award") || !S.gmOnline ? true : null,
             onclick: function () { send({ type: "award", tokenId: c.id, key: key }); } }, "Use")));
         if (open) card.appendChild(h("div", { class: "desc" },
           a.condition ? h("div", null, h("b", null, "Condition: "), a.condition) : null,
           a.benefit ? h("div", null, h("b", null, "Benefit: "), a.benefit) : null,
-          a.page ? h("div", { class: "sub" }, "Core Rulebook p." + a.page) : null));
+          a.page ? h("div", { class: "sub" }, (a.source === "EXP" ? "Exploration Guide" : "Core Rulebook") + " p." + a.page) : null));
       });
     }
     if (c.injuries && c.injuries.length) {
