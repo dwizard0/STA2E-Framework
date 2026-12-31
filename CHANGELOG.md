@@ -33,6 +33,8 @@ Fixes from the third review, privacy in the relay's lobby, and the MIT license.
 ### Repository
 - The code is released under the **MIT License**.
 - Pushing a version tag drafts the GitHub release with the packages built from that tag, `STA2e-Relay.zip` and the notes. Issue templates, a syntax check that keeps the pages within ES2017, README screenshots, and INSTALL updates.
+- **One shared core.** The STA 2E window and the remote add-on's runners now work out a roll's Difficulty and dice price, awards, re-rolls, Recover Stress, hits and the outcome card with the same code (`ops.js`), and the remote page carries the whole window core instead of its own copy. A rules fix made once reaches remote players too. Unit tests cover these operations in both pages.
+- `tests/maptool/`: the harness that runs the add-ons in real MapTool clients against a scratch server, with the checks run for each release.
 
 ## Core 1.9.0 / Remote 0.8.0 / Relay 3
 
