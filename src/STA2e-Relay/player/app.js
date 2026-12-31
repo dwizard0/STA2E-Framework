@@ -190,7 +190,11 @@
     L.busy = true; render();
     api({ action: "lobby.request", campaign: camp.campaign, conn: c.id, name: name }).then(function (res) {
       L.busy = false;
-      if (!res.ok) { L.error = res.error === "busy" ? "The GM has a lot of requests waiting. Try again in a minute." : res.error === "notOnline" ? "That game isn't running right now." : "Server: " + res.error; render(); return; }
+      if (!res.ok) {
+        L.error = res.error === "busy" ? "Too many requests are waiting. Try again in a few minutes." : res.error === "notOnline" ? "That game isn't running right now." :
+          res.error === "requestsOff" ? "This game doesn't take join requests. Ask your GM for your link." : "Server: " + res.error;
+        render(); return;
+      }
       L.req = { campaign: camp.campaign, request: res.request, key: res.key, conn: c.name, game: camp.name };
       storeReq(L.req);
       L.reqStatus = "pending"; L.error = "";
@@ -217,7 +221,7 @@
         var key = camp.campaign + "/" + c.id, open = L.open === key;
         var row = h("button", { class: "conn" + (open ? " open" : ""), onclick: function () { L.open = open ? "" : key; L.pin = ""; L.error = ""; render(); } },
           h("span", { class: "dot" + (c.online ? " on" : "") }),
-          h("span", { class: "cn" }, h("b", null, c.name), c.characters.length ? h("span", { class: "sub" }, c.characters.join(", ")) : h("span", { class: "sub" }, "no character yet")),
+          h("span", { class: "cn" }, h("b", null, c.name), c.characters && c.characters.length ? h("span", { class: "sub" }, c.characters.join(", ")) : null),
           h("span", { class: "chev" }, open ? "▾" : "▸"));
         card.appendChild(row);
         if (!open) return;
@@ -228,12 +232,16 @@
           pin.addEventListener("keydown", function (e) { if (e.key === "Enter") joinWithPin(camp, c); });
           box.appendChild(h("div", { class: "row" }, pin,
             h("button", { class: "btn primary", disabled: L.busy ? true : null, onclick: function () { joinWithPin(camp, c); } }, "Join")));
-          box.appendChild(h("div", { class: "or" }, "or"));
         }
-        var nm = h("input", { type: "text", placeholder: "Your name", value: L.name, maxlength: 40 });
-        nm.addEventListener("input", function () { L.name = nm.value; });
-        box.appendChild(h("div", { class: "row" }, nm,
-          h("button", { class: "btn" + (c.hasPin ? "" : " primary"), disabled: L.busy ? true : null, onclick: function () { askGm(camp, c); } }, "Ask the GM")));
+        if (camp.requests === false) {
+          if (!c.hasPin) box.appendChild(h("div", { class: "sub" }, "Ask your GM for your link."));
+        } else {
+          if (c.hasPin) box.appendChild(h("div", { class: "or" }, "or"));
+          var nm = h("input", { type: "text", placeholder: "Your name", value: L.name, maxlength: 40 });
+          nm.addEventListener("input", function () { L.name = nm.value; });
+          box.appendChild(h("div", { class: "row" }, nm,
+            h("button", { class: "btn" + (c.hasPin ? "" : " primary"), disabled: L.busy ? true : null, onclick: function () { askGm(camp, c); } }, "Ask the GM")));
+        }
         card.appendChild(box);
       });
       main.appendChild(card);
@@ -422,7 +430,9 @@
     card.appendChild(h("div", { class: "lbl" }, "Buy dice"));
     card.appendChild(buyRow);
     if (r.buy) {
-      var cost = COST[r.bonusDice + r.buy] - COST[r.bonusDice];   // free dice use up the cheaper slots (p.255)
+      // Free dice use up the cheaper slots (p.255), unless the GM's house rule says they don't.
+      var cheap = !!(snap.settings && snap.settings.freeDiceCheap);
+      var cost = cheap ? COST[r.buy] : COST[r.bonusDice + r.buy] - COST[r.bonusDice];
       if (r.pay === "momentum" && cost > pool) r.pay = "threat";
       card.appendChild(h("div", { class: "seg small" },
         h("button", { class: "segbtn" + (r.pay === "momentum" ? " on" : ""), disabled: cost > pool ? true : null, onclick: function () { r.pay = "momentum"; render(); } }, "Pay " + cost + " Momentum"),
@@ -458,7 +468,8 @@
         ship: r.ship && snap.ship ? { id: snap.ship.id, system: r.shipSystem, dept: r.shipDept || r.dept } : null });
       r.perfect = false; r.buy = 0; r.label = ""; r.bonusDice = 0; r.bonusMomentum = 0; r.compRange = 1; r.extendedId = ""; S.rollAwards = {};
     } }, busy ? "Rolling… waiting for the GM's MapTool" : !S.gmOnline ? "The GM's MapTool isn't connected" :
-      ready ? "Roll " + (2 + r.bonusDice + r.buy) + "d20" + (r.ship && snap.ship ? " + ship" : "") + " · TN " + tn + (r.focus ? " · crit 1–" + c.depts[r.dept] : "") : "Pick an attribute and a department"));
+      ready ? "Roll " + (2 + r.bonusDice + r.buy) + "d20" + (r.ship && snap.ship ? " + ship" : "") + " · TN " + tn +
+        (r.focus ? " · crit 1–" + (S.rollAwards.StarCross ? 2 : 1) * c.depts[r.dept] : "") : "Pick an attribute and a department"));
     return card;
   }
 
@@ -656,6 +667,7 @@
 
   /* ---------------- Actions view ---------------- */
   function viewTabs() {
+    if (!S.catalog) return null;   // older remote add-ons don't send the actions list
     return h("nav", { class: "tabs views" },
       h("button", { class: "tab" + (S.view !== "actions" ? " on" : ""), onclick: function () { S.view = "sheet"; render(); } }, "Roll & sheet"),
       h("button", { class: "tab" + (S.view === "actions" ? " on" : ""), onclick: function () { S.view = "actions"; render(); window.scrollTo(0, 0); } }, "Actions"));
@@ -812,8 +824,8 @@
       var c = char();
       hitCards(list).forEach(function (el) { main.appendChild(el); });
       add(main, charTabs(list));
-      main.appendChild(viewTabs());
-      if (S.view === "actions") {
+      add(main, viewTabs());
+      if (S.view === "actions" && S.catalog) {
         add(main, resultCard());
         actionsView(c).forEach(function (el) { main.appendChild(el); });
       } else {

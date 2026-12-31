@@ -20,6 +20,7 @@ const PIN_MAX_FAILS = 5;            // wrong PINs in a row before the connection
 const PIN_LOCK_SECONDS = 600;       // ...for this long
 const REQUEST_TTL = 300;            // join requests the GM hasn't answered expire after this long
 const MAX_PENDING_REQUESTS = 10;    // per campaign
+const MAX_REQUESTS_PER_ADDRESS = 2; // pending join requests from one network address, per campaign
 
 header('Content-Type: application/json; charset=utf-8');
 header('Cache-Control: no-store');
@@ -139,16 +140,20 @@ function expire_requests(array &$d): void {
     }
     $d['requests'] = $keep;
 }
-function char_names(array $d, string $conn): array {
-    $snap = ((array)($d['snapshots'] ?? []))[$conn] ?? null;
-    $out = [];
-    foreach ((($snap['characters'] ?? []) ?: []) as $ch) if (isset($ch['name'])) $out[] = mb_substr((string)$ch['name'], 0, 60);
-    return $out;
+/** The GM's lobby settings: listed in the public lobby (off unless the GM ticks it), and join requests allowed. */
+function lobby_settings(array $d): array {
+    $l = (array)($d['lobby'] ?? []);
+    return ['listed' => !empty($l['listed']), 'requests' => !array_key_exists('requests', $l) || !empty($l['requests'])];
 }
+/** A campaign players may reach from the lobby: its GM is online and has listed it. Others look the same as offline. */
 function lobby_store(array $req): Store {
     $s = Store::open(str_field($req, 'campaign', 40));
-    if (!$s || now() - ($s->data['gmSeen'] ?? 0) >= STA_ONLINE_WINDOW) fail('notOnline', 404);
+    if (!$s || now() - ($s->data['gmSeen'] ?? 0) >= STA_ONLINE_WINDOW || !lobby_settings($s->data)['listed']) fail('notOnline', 404);
     return $s;
+}
+/** Requests are counted per network address without storing the address itself. */
+function address_hash(array $d): string {
+    return hsh(($d['id'] ?? '') . '|' . ($_SERVER['REMOTE_ADDR'] ?? ''));
 }
 function expire_commands(array &$d): void {
     $t = now();
@@ -186,8 +191,9 @@ $action = str_field($req, 'action', 40);
 
 switch ($action) {
     case 'ping':
-        // version 2 adds gm.rotateKey and gm.newLink; version 3 the award and hit commands.
-        out(['ok' => true, 'service' => 'sta2e-remote', 'version' => 3, 'needsCreateKey' => STA_CREATE_KEY !== '']);
+        // version 2 adds gm.rotateKey and gm.newLink; version 3 the award and hit commands; version 4 the GM's
+        // lobby settings (gm.setLobby), no character names in the public list, and join-request limits.
+        out(['ok' => true, 'service' => 'sta2e-remote', 'version' => 4, 'needsCreateKey' => STA_CREATE_KEY !== '']);
 
     case 'create': {
         if (STA_CREATE_KEY !== '' && !hash_equals(STA_CREATE_KEY, str_field($req, 'createKey', 200))) fail('badCreateKey', 403);
@@ -298,7 +304,7 @@ switch ($action) {
         }
         $s->save();
         out(['ok' => true, 'commands' => $send, 'connections' => conn_list($d), 'requests' => $pendingReq,
-            'name' => $d['name'] ?? '', 'catalogVersion' => $d['catalogVersion'] ?? '', 'now' => now()]);
+            'name' => $d['name'] ?? '', 'catalogVersion' => $d['catalogVersion'] ?? '', 'lobby' => lobby_settings($d), 'now' => now()]);
     }
 
     case 'player.state': {
@@ -355,6 +361,14 @@ switch ($action) {
         out(['ok' => true, 'hasPin' => $pin !== '']);
     }
 
+    case 'gm.setLobby': {
+        // Listed: the game shows in the public lobby while the GM is online. Requests: players may ask to join there.
+        $s = gm_store($req);
+        $s->data['lobby'] = ['listed' => !empty($req['listed']), 'requests' => !empty($req['requests'])];
+        $s->save();
+        out(['ok' => true, 'lobby' => lobby_settings($s->data)]);
+    }
+
     case 'gm.rename': {
         $s = gm_store($req);
         $s->data['name'] = str_field($req, 'name', 80);
@@ -387,19 +401,21 @@ switch ($action) {
 
     /* ---------------- lobby (public) ---------------- */
     case 'lobby.list': {
-        // Only campaigns whose GM is connected right now, so nothing is advertised between sessions.
+        // Only campaigns the GM has listed and is connected to right now, so nothing is advertised between sessions.
+        // Connection names only: characters' names aren't shown to the public.
         $list = [];
         foreach ((glob(STA_DATA_DIR . '/c_*.php') ?: []) as $path) {
             if (now() - filemtime($path) > STA_ONLINE_WINDOW + 5) continue;   // cheap pre-check before reading
             $d = Store::peek($path);
-            if (!$d || now() - ($d['gmSeen'] ?? 0) >= STA_ONLINE_WINDOW) continue;
+            if (!$d || now() - ($d['gmSeen'] ?? 0) >= STA_ONLINE_WINDOW || !lobby_settings($d)['listed']) continue;
             $conns = [];
             foreach ((array)($d['connections'] ?? []) as $id => $c) {
                 $conns[] = ['id' => (string)$id, 'name' => $c['name'], 'hasPin' => !empty($c['pinHash']),
-                    'characters' => char_names($d, (string)$id), 'online' => now() - ($c['lastSeen'] ?? 0) < 15];
+                    'online' => now() - ($c['lastSeen'] ?? 0) < 15];
             }
             if (!$conns) continue;
-            $list[] = ['campaign' => $d['id'], 'name' => ($d['name'] ?? '') !== '' ? $d['name'] : 'STA 2E game', 'connections' => $conns];
+            $list[] = ['campaign' => $d['id'], 'name' => ($d['name'] ?? '') !== '' ? $d['name'] : 'STA 2E game', 'connections' => $conns,
+                'requests' => lobby_settings($d)['requests']];
         }
         out(['ok' => true, 'campaigns' => $list]);
     }
@@ -430,15 +446,22 @@ switch ($action) {
         $d = &$s->data;
         $conn = str_field($req, 'conn', 20);
         if (!isset($d['connections'][$conn])) fail('unknownConnection', 404);
+        if (!lobby_settings($d)['requests']) fail('requestsOff', 403);
         $name = str_field($req, 'name', 40);
         if ($name === '') fail('nameRequired');
         expire_requests($d);
         $pending = 0;
-        foreach ($d['requests'] as $r) if ($r['status'] === 'pending') $pending++;
-        if ($pending >= MAX_PENDING_REQUESTS) fail('busy', 429);
+        $fromHere = 0;
+        $addr = address_hash($d);
+        foreach ($d['requests'] as $r) {
+            if ($r['status'] !== 'pending') continue;
+            $pending++;
+            if (($r['addr'] ?? '') === $addr) $fromHere++;
+        }
+        if ($pending >= MAX_PENDING_REQUESTS || $fromHere >= MAX_REQUESTS_PER_ADDRESS) fail('busy', 429);
         $id = rid(6);
         $key = rid(18);
-        $d['requests'][] = ['id' => $id, 'keyHash' => hsh($key), 'conn' => $conn, 'name' => $name, 'status' => 'pending', 'created' => now()];
+        $d['requests'][] = ['id' => $id, 'keyHash' => hsh($key), 'conn' => $conn, 'name' => $name, 'status' => 'pending', 'created' => now(), 'addr' => $addr];
         $s->save();
         out(['ok' => true, 'request' => $id, 'key' => $key]);
     }
