@@ -183,6 +183,11 @@ hr.sep { border: none; border-top: 1px solid var(--line); margin: 10px 0; }
 .pre { white-space: pre-wrap; }
 .chip.info { border-color: var(--blue); }
 .chip .chiplink { background: none; border: 0; color: inherit; font: inherit; padding: 0; cursor: pointer; text-decoration: underline dotted; }
+.awardrow { flex-wrap: nowrap; }
+.awardrow > * { flex: none; }
+.awardrow > .awardname { background: none; border: 0; color: var(--text); font: inherit; font-weight: 600; padding: 0; cursor: pointer; text-align: left;
+  text-decoration: underline dotted; flex: 1 1 auto; min-width: 0; white-space: normal; }
+.awardrow > .awardname:hover { color: var(--blue); }
 .chip.on { background: rgba(111, 168, 255, .18); }
 .infobox { border: 1px solid var(--blue); border-radius: 8px; padding: 6px 10px; margin: 6px 0; background: rgba(111, 168, 255, .06); }
 .infobox p { margin: 4px 0; }
@@ -4054,11 +4059,10 @@ hr.sep { border: none; border-top: 1px solid var(--line); margin: 10px 0; }
       var key = a.key || a.name, left = A.awardLeft(t, key), openKey = t.id + ":award:" + i;
       var base = R.awardByKey(a.key), perMedal = !!(base && base.repeatable);
       var usesTotal = perMedal ? p.Awards.filter(function (x) { return x.key === a.key; }).reduce(function (n, x) { return n + x.count; }, 0) : 1;
-      var row = h("div", { class: "row tight", style: "margin-top:4px" },
-        h("button", { class: "chiplink", title: "Show the condition and benefit", onclick: function () { S.infoOpen = S.infoOpen === openKey ? "" : openKey; A.render(); } },
+      var row = h("div", { class: "row tight awardrow", style: "margin-top:4px" },
+        h("button", { class: "awardname", title: "Show the condition and benefit", onclick: function () { S.infoOpen = S.infoOpen === openKey ? "" : openKey; A.render(); } },
           a.name + (a.count > 1 ? " (x" + a.count + ")" : "")),
         h("span", { class: "small muted" }, (a.cost ? "Cost " + a.cost : "Custom") + (a.page ? " · p." + a.page : "")),
-        h("span", { class: "spacer" }),
         h("span", { class: "chip" + (left ? " ok" : "") }, left ? (usesTotal > 1 ? left + " of " + usesTotal + " uses left" : "Ready") : "Used this mission"),
         ed ? h("button", { class: "btn small", disabled: !left || A.busy, title: "Mark it used and post its benefit to chat", onclick: A.oneAtATime(function () {
           return A.useAward(t, key).then(function (ok) {
