@@ -37,3 +37,5 @@ step gm t11-gm; step pl t11-pl; step gm t11-gm2
 step gm t12-gm; step pl t12-pl; step gm t12-gm2
 # Which tokens players can see, for remote attacks (1.10.0)
 step gm t13-gm
+# Personal Threat and allied NPCs (1.11.0)
+step gm t14-gm

@@ -49,7 +49,7 @@ What comes across: attributes, departments, species, rank, role, values, focuses
 For the **Import…** JSON dialog, use the Foundry VTT export. Roll20 and Fantasy Grounds exports are not supported by that importer. This restriction does not apply to the native MapTool token export described above.
 
 ## Updating
-From any earlier version: drag the new `STA2e.mtlib` onto the map (and the new `STA2e-Remote.mtlib`, if you use it). Then close any open STA 2E window on every client and open it again with `/sta`; the version next to the STA 2E badge should read 1.10.0. Importing `STA2e-TokenTypes.mtprops` again is recommended: it adds **Reputation**, **Reprimands** and **Awards** to the character's Edit Token dialog (1.9.0), the talent and trait text kept from the builder (1.9.1), and the ship's **Shields when lowered** field. The add-on works without it.
+From any earlier version: drag the new `STA2e.mtlib` onto the map (and the new `STA2e-Remote.mtlib`, if you use it). Then close any open STA 2E window on every client and open it again with `/sta`; the version next to the STA 2E badge should read 1.11.0. Importing `STA2e-TokenTypes.mtprops` again is recommended: it adds **Reputation**, **Reprimands** and **Awards** to the character's Edit Token dialog (1.9.0), the talent and trait text kept from the builder (1.9.1), and the ship's **Shields when lowered** field. The add-on works without it.
 
 ### Coming from 1.0: the hover stat sheet
 1. Drag the new `STA2e.mtlib` onto the map. It replaces the old add-on and keeps your Momentum, Threat and extended tasks.
@@ -64,7 +64,8 @@ The sheet updates whenever something changes through the STA 2E window. If you e
 2. **GM tab → Start mission** sets Threat to 2 per PC, Momentum to 0, and everyone's Determination to 1.
 3. **End scene…** shows what it will do, then removes 1 Momentum and resets ship shields and Reserve Power. It warns about Dying characters and clears Stun Injuries from characters who are no longer Defeated.
 4. **At the end of a mission, GM tab → Mission end: Reputation rolls**: for each main character (the commanding officer first), tick the positive and negative influences and roll. Spend the Acclaim or Reprimands there; then **Start mission** begins the next one.
-5. **Extended tab**: create extended tasks (progress track, Difficulty, Resistance, breakthroughs) or consequences (trouble track, Impact, setbacks; can be hidden from players). **Roll toward this** sends a player to the Roll tab. After a success they press **Mark N spaces**. Impact is their department (or the ship's, if it assisted), minus Resistance, plus Additional Progress bought with Momentum.
+5. **NPCs**: on a Notable or Major NPC's Character tab you'll see its **Personal Threat** (spent first on its own dice, complications and avoiding Injury; full again each scene) and an **Allied** box for NPCs on the players' side.
+6. **Extended tab**: create extended tasks (progress track, Difficulty, Resistance, breakthroughs) or consequences (trouble track, Impact, setbacks; can be hidden from players). **Roll toward this** sends a player to the Roll tab. After a success they press **Mark N spaces**. Impact is their department (or the ship's, if it assisted), minus Resistance, plus Additional Progress bought with Momentum.
 
 ## Who can change what
 - The GM can change everything.
