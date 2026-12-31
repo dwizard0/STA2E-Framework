@@ -1,0 +1,63 @@
+name: Bug report
+description: Something in the STA 2E window, the remote add-on or the player page doesn't work as it should.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: Thanks for reporting. Please remove private campaign information (player links, keys, names you don't want public) before posting.
+  - type: input
+    id: maptool
+    attributes:
+      label: MapTool version
+      placeholder: e.g. 1.18.5
+    validations:
+      required: true
+  - type: input
+    id: addon
+    attributes:
+      label: Add-on versions
+      description: The number next to the STA 2E badge in the window, and the remote add-on's if you use it.
+      placeholder: e.g. STA 2E 1.9.1, STA2e Remote 0.8.1
+    validations:
+      required: true
+  - type: dropdown
+    id: where
+    attributes:
+      label: Where it happens
+      multiple: true
+      options:
+        - STA 2E window (GM)
+        - STA 2E window (player)
+        - Remote add-on window
+        - Player page (phone or browser)
+        - Importing from the character builder
+        - Hover stat sheet
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open /sta as a player
+        2. ...
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: What happened instead
+    validations:
+      required: true
+  - type: textarea
+    id: message
+    attributes:
+      label: Error message
+      description: Any message the window showed, copied exactly.
+      render: text

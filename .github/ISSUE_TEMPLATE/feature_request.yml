@@ -1,0 +1,22 @@
+name: Rules gap or feature request
+description: A Star Trek Adventures 2E rule the add-on doesn't handle yet, or something you'd like it to do.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What you'd like
+      description: What should the add-on do, and where (window tab, remote page, GM tools)?
+    validations:
+      required: true
+  - type: input
+    id: rule
+    attributes:
+      label: Rule reference
+      description: Book and page, if it's a rule.
+      placeholder: e.g. Core Rulebook p.302
+  - type: textarea
+    id: today
+    attributes:
+      label: What happens today
+      description: How you handle it now, if at all.
