@@ -1,5 +1,9 @@
 # Changelog
 
+## Core 1.12.1 / Remote 0.9.4
+
+- **`/sta` and `/staremote` no longer post an empty line to chat.** With some MapTool versions, each use showed the player's name followed by two boxes ("Dustin: □□") to everyone. The commands now end with `abort(0)`, which stops MapTool from posting anything.
+
 ## Core 1.12.0 / Remote 0.9.3
 
 Challenges and time pressure, and ship attacks and assists from the phone.
