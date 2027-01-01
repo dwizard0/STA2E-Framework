@@ -1674,6 +1674,121 @@ hr.sep { border: none; border-top: 1px solid var(--line); margin: 10px 0; }
     });
   };
 
+  /* ---------------- ship effects, Shaken and damage (shared with the remote add-on) ---------------- */
+  A.hasEffect = function (ship, key) { return !!ship && (ship.p.Effects || []).some(function (e) { return e.key === key; }); };
+  A.pushEffect = function (ship, key, label, extra) {
+    return A.refreshTokens([ship]).then(function () {
+      var eff = (ship.p.Effects || []).filter(function (e) { return e.key !== key; });
+      eff.push(Object.assign({ key: key, label: label }, extra || {}));
+      return A.saveToken(ship, { Effects: eff });
+    });
+  };
+  /* Shaken (p.308-309): NPC ships always Brace for Impact. For other ships the commanding officer (or highest-ranking
+   * character) picks a result or rolls for it, so damage leaves a "Shaken" effect on the ship and the Ship tab offers
+   * the choice. A roll of 19-20 is Roll Again. */
+  (function () {
+    var BRACE = { key: "brace", label: "Brace for Impact: no major action next turn" };
+    var LOSING_POWER = { key: "losingPower", label: "Losing Power: next Regain Power +1 Difficulty" };
+    function withEffect(list, e) { return list.filter(function (x) { return x.key !== e.key; }).concat([Object.assign({}, e)]); }
+    function pendingIn(list) { var e = list.filter(function (x) { return x.key === "shaken"; })[0]; return e ? Math.max(1, num(e.count, 1)) : 0; }
+    function pendingEffect(n) { return { key: "shaken", label: n > 1 ? "Shaken ×" + n + ": pick results" : "Shaken: pick a result", count: n }; }
+    A.shaken = { BRACE: BRACE, LOSING_POWER: LOSING_POWER, withEffect: withEffect, pendingIn: pendingIn, pendingEffect: pendingEffect };
+    A.shakenPending = function (ship) { return ship ? pendingIn(ship.p.Effects || []) : 0; };
+    // n Shaken results from one attack. Returns the ship's new Effects list and a line for the damage card.
+    A.addShaken = function (ship, effects, n) {
+      if (A.isNPC(ship)) return { effects: withEffect(effects, BRACE),
+        row: "<b>Shaken:</b> Brace for Impact! " + A.esc(ship.name) + " can't take a major action on its next turn (NPC ships always brace)." };
+      var total = pendingIn(effects) + n;
+      return { effects: withEffect(effects, pendingEffect(total)),
+        row: "<b>Shaken" + (n > 1 ? " ×" + n : "") + ":</b> " + A.esc(ship.name) + "'s commanding officer picks a result on the Ship tab, or rolls for it." };
+    };
+  })();
+  // What new breaches did to a ship (p.311): critical damage, then destroyed by any further breach.
+  A.damageStateRows = function (ship, np) {
+    var R = root.Rules;
+    if (R.shipDestroyed(np)) return R.shipDestroyed(ship.p) ? [] : ['<font color="#b3261e"><b>' + A.esc(ship.name) + " is DESTROYED.</b></font>"];
+    if (R.criticalDamage(np)) return R.criticalDamage(ship.p) ? [] : ['<font color="#b3261e"><b>CRITICAL DAMAGE: ' + A.esc(ship.name) + " can no longer function. Any further breach destroys it.</b></font>"];
+    return [];
+  };
+  // Area and Spread for a ship attack. Arrays (p.228) and torpedo salvos (p.229) give "Area or Spread", chosen by the
+  // attacker when the attack is made; atk.aos holds that choice. w = { raw: the ship's weapon entry, prof: its profile }.
+  A.shipAttackQualities = function (atk, w) {
+    var R = root.Rules, q = w ? w.prof.qualities : [];
+    var choose = R.hasQuality(q, "Area or Spread") || (!!atk.salvo && !!w && w.raw.kind === "torpedo");
+    var pick = atk.aos === "area" ? "area" : "spread";
+    var plainArea = q.some(function (x) { return /^area$/i.test(String(x).trim()); });
+    return { choose: choose, pick: pick, spread: R.hasQuality(q, "Spread") || (choose && pick === "spread"), area: plainArea || (choose && pick === "area") };
+  };
+  // A ship weapon's hit on its target (pp.305-311), shared by the window and the remote add-on's runners. Re-reads both
+  // ships. raw: the attacking ship's weapon entry; o = { extraDamage, devastating (how many), salvo, aos ("area" or
+  // "spread"), weakPierce (use a found weakness as Piercing instead of +2), system (chosen with a Targeting Solution),
+  // comps (complications reducing the damage) }. Saves the target's shields, breaches and effects, removes the effects
+  // the attack used, posts the chat card, and resolves { rows, damage, system }.
+  A.applyShipHit = function (atkShip, target, raw, o) {
+    o = o || {};
+    var R = root.Rules;
+    return A.refreshTokens([target, atkShip]).then(function () {
+      var cur = (atkShip.p.ShipWeapons || []).filter(function (x) { return x.name === raw.name && x.kind === raw.kind; })[0] || raw;
+      var w = { raw: cur, prof: R.weaponProfile(atkShip.p, cur) };
+      var q = w.prof.qualities, notes = [];
+      var dmg = w.prof.damage + num(o.extraDamage, 0);
+      if (o.salvo && cur.kind === "torpedo") { dmg += 1; notes.push("Salvo +1"); }
+      // Effects this attack uses up. They're removed in the attack's own saves, once the damage is saved.
+      var usedAtk = [], usedTgt = [];
+      if (A.hasEffect(atkShip, "calibrateWeapons")) { usedAtk.push("calibrateWeapons"); dmg += 1; notes.push("Calibrated +1"); }
+      var piercing = R.hasQuality(q, "Piercing");
+      if (A.hasEffect(target, "weakness")) { usedTgt.push("weakness"); if (o.weakPierce) { piercing = true; notes.push("Weakness: Piercing"); } else { dmg += 2; notes.push("Weakness +2"); } }
+      var tsol = A.hasEffect(atkShip, "targetingSolution"); if (tsol) usedAtk.push("targetingSolution");
+      var extraRes = A.hasEffect(target, "modulate") ? 2 : 0;
+      var comps = Math.max(0, num(o.comps, 0));
+      var chosen = tsol && o.system && R.SYSTEMS.indexOf(o.system) >= 0 ? o.system : "";
+      var aq = A.shipAttackQualities({ salvo: !!o.salvo, aos: o.aos }, w);
+      if (aq.choose) notes.push(aq.pick === "area" ? "Area" : "Spread");
+      var nDev = Math.max(0, num(o.devastating, 0));
+      // d20s: [0] system hit, [1..] one extra system per Devastating Attack.
+      return A.rollDice(1 + nDev).then(function (v) {
+        var sys = chosen || R.systemFromD20(v[0]);
+        var out = R.applyShipDamage(target.p, { damage: dmg, piercing: piercing, depleting: R.hasQuality(q, "Depleting"),
+          highYield: R.hasQuality(q, "High Yield"), extraResistance: extraRes, complications: comps, system: sys });
+        var breaches = R.addBreaches(target.p.Breaches, sys, out.breaches);
+        var shields = out.shieldsAfter;
+        var rows = [];
+        rows.push("<b>" + out.final + " damage</b> (" + dmg + (piercing ? ", Piercing" : " - Resistance " + out.resistance) + (comps ? ", -" + comps + " for complications" : "") + ")" +
+          (notes.length ? ' <font size="-1">' + A.esc(notes.join(", ")) + "</font>" : ""));
+        rows.push("Shields " + out.shieldsBefore + " &rarr; " + shields + " / " + R.shieldsMax(target.p));
+        out.notes.forEach(function (n) { rows.push(A.esc(n)); });
+        if (out.breaches) rows.push("<b>" + out.breaches + " breach" + (out.breaches > 1 ? "es" : "") + " to " + sys + "</b>" + (chosen ? " (Targeting Solution)" : " (d20: " + v[0] + ")"));
+        // p.307: each Devastating Attack hits another rolled system for half the attack's damage, rounded up.
+        for (var di = 0; di < nDev; di++) {
+          var sys2 = R.systemFromD20(v[1 + di]);
+          var half = Math.ceil(dmg / 2);
+          var tmp = Object.assign({}, target.p, { Shields: shields });
+          var out2 = R.applyShipDamage(tmp, { damage: half, piercing: piercing, depleting: R.hasQuality(q, "Depleting"), highYield: R.hasQuality(q, "High Yield"), extraResistance: extraRes, system: sys2 });
+          shields = out2.shieldsAfter;
+          breaches = R.addBreaches(breaches, sys2, out2.breaches);
+          rows.push("Devastating Attack" + (nDev > 1 ? " " + (di + 1) : "") + ": " + sys2 + " takes " + out2.final + " (shields &rarr; " + shields + ")" + (out2.breaches ? ", <b>" + out2.breaches + " breach(es)</b>" : ""));
+          out.shakenCount += out2.shakenCount;
+        }
+        var ch = { Shields: shields, Breaches: breaches };
+        if (out.shakenCount) {
+          var shk = A.addShaken(target, target.p.Effects || [], out.shakenCount);
+          ch.Effects = shk.effects; rows.push(shk.row);
+        }
+        // p.227: Dampening drains the target's Reserve Power.
+        if (R.hasQuality(q, "Dampening") && target.p.ReservePower) { ch.ReservePower = 0; rows.push("Dampening: " + A.esc(target.name) + " loses its Reserve Power."); }
+        if (usedTgt.length) ch.Effects = (ch.Effects || target.p.Effects || []).filter(function (e) { return usedTgt.indexOf(e.key) < 0; });
+        var np = Object.assign({}, target.p, { Breaches: breaches });
+        R.SYSTEMS.forEach(function (s) { if (R.systemDestroyed(np, s) && !R.systemDestroyed(target.p, s)) rows.push("<b>" + s + " DESTROYED.</b>"); });
+        rows = rows.concat(A.damageStateRows(target, np));
+        return A.saveToken(target, ch).then(function () {
+          var jobs = [A.chat(A.card(atkShip.name + " fires on " + target.name, w.prof.name, rows, "#b3261e"))];
+          if (usedAtk.length) jobs.push(A.saveToken(atkShip, { Effects: (atkShip.p.Effects || []).filter(function (e) { return usedAtk.indexOf(e.key) < 0; }) }));
+          return Promise.all(jobs).then(function () { return { rows: rows, damage: out.final, system: sys }; });
+        });
+      });
+    });
+  };
+
   // An opposed Difficulty applies to this token's next task: not to whoever set it, and only to the one it was set
   // against, if any (shared with the remote add-on's runners).
   A.opposedFor = function (opp, tokenId) {
@@ -2364,15 +2479,8 @@ hr.sep { border: none; border-top: 1px solid var(--line); margin: 10px 0; }
     return !!w && R.hasQuality(w.prof.qualities, "Cumbersome");
   }
   function salvoAllowed() { return !cumbersomeShipWeapon(); }
-  // Area and Spread for a ship attack. Arrays (p.228) and torpedo salvos (p.229) give "Area or Spread",
-  // chosen by the attacker when the attack is made; atk.aos holds that choice.
-  function attackQualities(atk, w) {
-    var q = w ? w.prof.qualities : [];
-    var choose = R.hasQuality(q, "Area or Spread") || (!!atk.salvo && !!w && w.raw.kind === "torpedo");
-    var pick = atk.aos === "area" ? "area" : "spread";
-    var plainArea = q.some(function (x) { return /^area$/i.test(String(x).trim()); });
-    return { choose: choose, pick: pick, spread: R.hasQuality(q, "Spread") || (choose && pick === "spread"), area: plainArea || (choose && pick === "area") };
-  }
+  // Area and Spread for a ship attack (A.shipAttackQualities in core.js).
+  function attackQualities(atk, w) { return A.shipAttackQualities(atk, w); }
   A.attackQualities = attackQualities;
 
   // Cost of the bought die in slot i (0-2). A free bonus die uses the first slot, so the next die costs 2 (p.255).
@@ -2715,37 +2823,16 @@ hr.sep { border: none; border-top: 1px solid var(--line); margin: 10px 0; }
       forId: res.opposeFor ? res.opposeFor.id : "", forName: res.opposeFor ? res.opposeFor.name : "" };
   };
 
-  /* ---------------- effects ---------------- */
-  function pushEffect(ship, key, label, extra) {
-    return A.refreshTokens([ship]).then(function () {
-      var eff = (ship.p.Effects || []).filter(function (e) { return e.key !== key; });
-      eff.push(Object.assign({ key: key, label: label }, extra || {}));
-      return A.saveToken(ship, { Effects: eff });
-    });
-  }
-  A.pushEffect = pushEffect;
-  A.hasEffect = function (ship, key) { return !!ship && (ship.p.Effects || []).some(function (e) { return e.key === key; }); };
+  /* ---------------- effects (A.pushEffect and A.hasEffect are in core.js) ---------------- */
+  var pushEffect = A.pushEffect;
 
   /* ---------------- Shaken (p.308-309) ----------------
    * NPC ships always Brace for Impact. For other ships the commanding officer (or highest-ranking character)
    * picks a result or rolls for it, so damage leaves a "Shaken" effect on the ship and the Ship tab offers
    * the choice. A roll of 19-20 is Roll Again.
    */
-  var BRACE = { key: "brace", label: "Brace for Impact: no major action next turn" };
-  var LOSING_POWER = { key: "losingPower", label: "Losing Power: next Regain Power +1 Difficulty" };
-  function withEffect(list, e) { return list.filter(function (x) { return x.key !== e.key; }).concat([Object.assign({}, e)]); }
-  function pendingIn(list) { var e = list.filter(function (x) { return x.key === "shaken"; })[0]; return e ? Math.max(1, num(e.count, 1)) : 0; }
-  function pendingEffect(n) { return { key: "shaken", label: n > 1 ? "Shaken ×" + n + ": pick results" : "Shaken: pick a result", count: n }; }
-  A.shakenPending = function (ship) { return ship ? pendingIn(ship.p.Effects || []) : 0; };
-
-  // n Shaken results from one attack. Returns the ship's new Effects list and a line for the damage card.
-  A.addShaken = function (ship, effects, n) {
-    if (A.isNPC(ship)) return { effects: withEffect(effects, BRACE),
-      row: "<b>Shaken:</b> Brace for Impact! " + A.esc(ship.name) + " can't take a major action on its next turn (NPC ships always brace)." };
-    var total = pendingIn(effects) + n;
-    return { effects: withEffect(effects, pendingEffect(total)),
-      row: "<b>Shaken" + (n > 1 ? " ×" + n : "") + ":</b> " + A.esc(ship.name) + "'s commanding officer picks a result on the Ship tab, or rolls for it." };
-  };
+  // The Shaken effects and A.addShaken are in core.js, shared with the remote add-on.
+  var BRACE = A.shaken.BRACE, LOSING_POWER = A.shaken.LOSING_POWER, withEffect = A.shaken.withEffect, pendingEffect = A.shaken.pendingEffect;
 
   // Resolve one pending Shaken result. key: "brace", "power", "casualties", or "roll" (d20, re-rolling 19-20).
   A.resolveShaken = function (ship, key) {
@@ -2795,68 +2882,9 @@ hr.sep { border: none; border-top: 1px solid var(--line); margin: 10px 0; }
     var res = S.r.result, target = A.tok(res.atk.target), atkShip = attackingShip(), w = currentShipWeapon();
     if (!target || !w || !atkShip) return A.toast("Choose a weapon and target ship.");
     return applyGuard(res, "applied", function () {
-    // Current shields, breaches and effects on both ships, not the ones this window loaded.
-    return A.refreshTokens([target, atkShip]).then(function () {
-    w = currentShipWeapon() || w;
-    var q = w.prof.qualities, notes = [];
-    var dmg = w.prof.damage + res.extra.damage;
-    if (res.atk.salvo && w.raw.kind === "torpedo") { dmg += 1; notes.push("Salvo +1"); }
-    // Effects this attack uses up. They're removed in the attack's own saves, once the damage is saved.
-    var usedAtk = [], usedTgt = [];
-    var cal = A.hasEffect(atkShip, "calibrateWeapons"); if (cal) { usedAtk.push("calibrateWeapons"); dmg += 1; notes.push("Calibrated +1"); }
-    var piercing = R.hasQuality(q, "Piercing");
-    var weak = A.hasEffect(target, "weakness");
-    if (weak) { usedTgt.push("weakness"); if (res.atk.weakPierce) { piercing = true; notes.push("Weakness: Piercing"); } else { dmg += 2; notes.push("Weakness +2"); } }
-    var tsol = A.hasEffect(atkShip, "targetingSolution"); if (tsol) usedAtk.push("targetingSolution");
-    var extraRes = A.hasEffect(target, "modulate") ? 2 : 0;
-    var comps = compsAgainst(res);
-    var chosen = (tsol && res.atk.system) ? res.atk.system : "";
-    var aq = attackQualities(res.atk, w);
-    if (aq.choose) notes.push(aq.pick === "area" ? "Area" : "Spread");
-    var nDev = res.extra.devastating || 0;
-    // d20s: [0] system hit, [1..] one extra system per Devastating Attack.
-    return A.rollDice(1 + nDev).then(function (v) {
-      var sys = chosen || R.systemFromD20(v[0]);
-      var out = R.applyShipDamage(target.p, { damage: dmg, piercing: piercing, depleting: R.hasQuality(q, "Depleting"),
-        highYield: R.hasQuality(q, "High Yield"), extraResistance: extraRes, complications: comps, system: sys });
-      var breaches = R.addBreaches(target.p.Breaches, sys, out.breaches);
-      var shields = out.shieldsAfter;
-      var rows = [];
-      rows.push("<b>" + out.final + " damage</b> (" + dmg + (piercing ? ", Piercing" : " - Resistance " + out.resistance) + (comps ? ", -" + comps + " for complications" : "") + ")" +
-        (notes.length ? ' <font size="-1">' + A.esc(notes.join(", ")) + "</font>" : ""));
-      rows.push("Shields " + out.shieldsBefore + " &rarr; " + shields + " / " + R.shieldsMax(target.p));
-      out.notes.forEach(function (n) { rows.push(A.esc(n)); });
-      if (out.breaches) rows.push("<b>" + out.breaches + " breach" + (out.breaches > 1 ? "es" : "") + " to " + sys + "</b>" + (chosen ? " (Targeting Solution)" : " (d20: " + v[0] + ")"));
-      // p.307: each Devastating Attack hits another rolled system for half the attack's damage, rounded up.
-      for (var di = 0; di < nDev; di++) {
-        var sys2 = R.systemFromD20(v[1 + di]);
-        var half = Math.ceil(dmg / 2);
-        var tmp = Object.assign({}, target.p, { Shields: shields });
-        var out2 = R.applyShipDamage(tmp, { damage: half, piercing: piercing, depleting: R.hasQuality(q, "Depleting"), highYield: R.hasQuality(q, "High Yield"), extraResistance: extraRes, system: sys2 });
-        shields = out2.shieldsAfter;
-        breaches = R.addBreaches(breaches, sys2, out2.breaches);
-        rows.push("Devastating Attack" + (nDev > 1 ? " " + (di + 1) : "") + ": " + sys2 + " takes " + out2.final + " (shields &rarr; " + shields + ")" + (out2.breaches ? ", <b>" + out2.breaches + " breach(es)</b>" : ""));
-        out.shakenCount += out2.shakenCount;
-      }
-      var ch = { Shields: shields, Breaches: breaches };
-      if (out.shakenCount) {
-        var shk = A.addShaken(target, target.p.Effects || [], out.shakenCount);
-        ch.Effects = shk.effects; rows.push(shk.row);
-      }
-      // p.227: Dampening drains the target's Reserve Power.
-      if (R.hasQuality(q, "Dampening") && target.p.ReservePower) { ch.ReservePower = 0; rows.push("Dampening: " + A.esc(target.name) + " loses its Reserve Power."); }
-      if (usedTgt.length) ch.Effects = (ch.Effects || target.p.Effects || []).filter(function (e) { return usedTgt.indexOf(e.key) < 0; });
-      var np = Object.assign({}, target.p, { Breaches: breaches });
-      R.SYSTEMS.forEach(function (s) { if (R.systemDestroyed(np, s) && !R.systemDestroyed(target.p, s)) rows.push("<b>" + s + " DESTROYED.</b>"); });
-      rows = rows.concat(A.damageStateRows(target, np));
-      return A.saveToken(target, ch).then(function () {
-        res.applied = true;
-        var jobs = [A.chat(A.card(atkShip.name + " fires on " + target.name, w.prof.name, rows, "#b3261e"))];
-        if (usedAtk.length) jobs.push(A.saveToken(atkShip, { Effects: (atkShip.p.Effects || []).filter(function (e) { return usedAtk.indexOf(e.key) < 0; }) }));
-        return Promise.all(jobs);
-      });
-    });
-    });
+      return A.applyShipHit(atkShip, target, w.raw, { extraDamage: res.extra.damage, devastating: res.extra.devastating || 0, salvo: !!res.atk.salvo,
+        aos: res.atk.aos, weakPierce: !!res.atk.weakPierce, system: res.atk.system, comps: compsAgainst(res) })
+        .then(function () { res.applied = true; });
     });
   };
 
@@ -2928,12 +2956,6 @@ hr.sep { border: none; border-top: 1px solid var(--line); margin: 10px 0; }
     });
   };
 
-  // What new breaches did to a ship (p.311): critical damage, then destroyed by any further breach.
-  A.damageStateRows = function (ship, np) {
-    if (R.shipDestroyed(np)) return R.shipDestroyed(ship.p) ? [] : ['<font color="#b3261e"><b>' + A.esc(ship.name) + " is DESTROYED.</b></font>"];
-    if (R.criticalDamage(np)) return R.criticalDamage(ship.p) ? [] : ['<font color="#b3261e"><b>CRITICAL DAMAGE: ' + A.esc(ship.name) + " can no longer function. Any further breach destroys it.</b></font>"];
-    return [];
-  };
 
   // Apply a roll's result once. work() sets the flag itself as soon as MapTool has saved the change, so a
   // failed save leaves the Apply button there (instead of showing "Applied.") and a second click does nothing.

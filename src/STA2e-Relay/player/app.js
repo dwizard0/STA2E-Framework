@@ -70,7 +70,7 @@
     var r = S.roll;
     r.attr = ""; r.dept = ""; r.focus = ""; r.buy = 0; r.perfect = false; r.label = "";
     r.compRange = 1; r.bonusDice = 0; r.bonusMomentum = 0; r.shipDept = ""; r.extendedId = ""; r.keyTask = -1;
-    r.actionId = ""; r.attack = null;
+    r.actionId = ""; r.attack = null; r.shipAttack = null;
   }
 
   var pollTimer = null;
@@ -454,6 +454,7 @@
       if (xcur && xcur.time) card.appendChild(h("div", { class: "sub" }, "Time: " + plural(xcur.time.left, xcur.time.interval) + " of " + xcur.time.limit + " left. This task takes " +
         plural(xcur.time.perTask, xcur.time.interval) + "; complications can add more."));
     }
+    if (r.shipAttack) card.appendChild(shipAttackFields(snap, r));
     var m = snap.mods || {};
     var modText = [];
     if (m.persistent) modText.push((m.persistent > 0 ? "+" : "") + m.persistent + (m.persistentReason ? " " + m.persistentReason : ""));
@@ -499,17 +500,19 @@
       card.appendChild(h("div", { class: "banner info" }, "Finish the roll above first: spend or save its Momentum, then press Done."));
       return card;
     }
-    var ready = r.attr && r.dept && (!r.attack || r.attack.target);
+    var ready = r.attr && r.dept && (!r.attack || r.attack.target) && (!r.shipAttack || (r.shipAttack.target && r.shipAttack.weapon));
     var tn = ready ? c.attrs[r.attr] + c.depts[r.dept] : 0;
     var busy = pendingCount("roll") > 0;
     card.appendChild(h("button", { class: "btn primary big", disabled: !ready || busy || !S.gmOnline ? true : null, onclick: function () {
       send({ type: "roll", tokenId: c.id, attr: r.attr, dept: r.dept, focus: r.focus, difficulty: r.difficulty, buy: r.buy,
         pay: r.pay, perfect: r.perfect, useMods: r.useMods, label: r.label,
         compRange: r.compRange, bonusDice: r.bonusDice, bonusMomentum: r.bonusMomentum, extendedId: r.extendedId || "", keyTask: r.extendedId ? r.keyTask : -1, useOpposed: r.useOpposed !== false,
-        actionId: r.attack ? r.actionId : "", atk: r.attack ? { target: r.attack.target, weapon: r.attack.weapon, injury: r.attack.injury } : null,
+        actionId: r.attack || r.shipAttack ? r.actionId : "",
+        atk: r.attack ? { target: r.attack.target, weapon: r.attack.weapon, injury: r.attack.injury } :
+          r.shipAttack ? { target: r.shipAttack.target, weapon: r.shipAttack.weapon, salvo: r.shipAttack.salvo, aos: r.shipAttack.aos, system: r.shipAttack.system, weakPierce: r.shipAttack.weakPierce } : null,
         awards: rollAwardChoices(c, r).filter(function (x) { return S.rollAwards[x.key]; }).map(function (x) { return x.key; }),
         ship: r.ship && snap.ship ? { id: snap.ship.id, system: r.shipSystem, dept: r.shipDept || r.dept } : null });
-      r.perfect = false; r.buy = 0; r.label = ""; r.bonusDice = 0; r.bonusMomentum = 0; r.compRange = 1; r.extendedId = ""; r.keyTask = -1; r.useOpposed = undefined; r.attack = null; r.actionId = ""; S.rollAwards = {};
+      r.perfect = false; r.buy = 0; r.label = ""; r.bonusDice = 0; r.bonusMomentum = 0; r.compRange = 1; r.extendedId = ""; r.keyTask = -1; r.useOpposed = undefined; r.attack = null; r.shipAttack = null; r.actionId = ""; S.rollAwards = {};
     } }, busy ? "Rolling… waiting for the GM's MapTool" : !S.gmOnline ? "The GM's MapTool isn't connected" :
       ready ? "Roll " + (2 + r.bonusDice + r.buy) + "d20" + (r.ship && snap.ship ? " + ship" : "") + " · TN " + tn +
         (r.focus ? " · crit 1–" + (S.rollAwards.StarCross ? 2 : 1) * c.depts[r.dept] : "") : "Pick an attribute and a department"));
@@ -608,7 +611,8 @@
       })));
     }
     if (x.extended) card.appendChild(extendedBox(x, live, busy));
-    if (x.attack) {
+    if (x.attack && x.attack.ship) card.appendChild(shipAttackBox(x, live, busy));
+    else if (x.attack) {
       var ab = h("div", { class: "xbox-card" }, h("div", { class: "row" }, h("b", { class: "grow" }, "Attack on " + x.attack.target),
         h("span", { class: "sub" }, x.attack.weapon + " \u00b7 " + (x.attack.kind === "deadly" ? "Deadly" : "Stun") + ", severity " + x.attack.severity)));
       if (x.attack.applied) ab.appendChild(h("div", { class: "sub" }, "Injury applied. " + x.attack.target + " chooses whether to avoid it."));
@@ -678,6 +682,66 @@
       if (x.bonusLeft) card.appendChild(h("div", { class: "sub" }, x.bonusLeft + " bonus Momentum went unspent."));
     }
     return card;
+  }
+
+  /* ---------------- ship weapons attacks (Remote 0.9.4) ---------------- */
+  function hasQ(list, name) { return (list || []).some(function (q) { return String(q).toLowerCase().indexOf(name.toLowerCase()) === 0; }); }
+  function shipAttackFields(snap, r) {
+    var sa = r.shipAttack, ship = snap.ship || {}, box = h("div");
+    var tg = snap.shipTargets || [];
+    if (sa.target && !tg.some(function (x) { return x.id === sa.target; })) sa.target = "";
+    var tsel = h("select", null, [h("option", { value: "" }, "\u2014 pick the target ship \u2014")].concat(tg.map(function (x) {
+      var o = h("option", { value: x.id }, x.name); if (x.id === sa.target) o.selected = true; return o;
+    })));
+    tsel.addEventListener("change", function () { sa.target = tsel.value; render(); });
+    var wl = (ship.weapons || []).filter(function (w) { return !sa.kind || w.kind === sa.kind; });
+    if (!wl.some(function (w) { return w.name === sa.weapon; })) sa.weapon = wl.length ? wl[0].name : "";
+    var wsel = h("select", null, wl.map(function (w) {
+      var o = h("option", { value: w.name }, w.label + " (damage " + w.damage + (w.qualities.length ? ", " + w.qualities.join(", ") : "") + ")");
+      if (w.name === sa.weapon) o.selected = true; return o;
+    }));
+    wsel.addEventListener("change", function () { sa.weapon = wsel.value; render(); });
+    box.appendChild(h("label", { class: "field" }, "Target ship", tsel));
+    box.appendChild(wl.length ? h("label", { class: "field" }, "Weapon", wsel) : h("div", { class: "note" }, (ship.name || "The ship") + " has no " + (sa.kind === "torpedo" ? "torpedoes" : "energy weapons") + "."));
+    var cw = wl.filter(function (w) { return w.name === sa.weapon; })[0], q = cw ? cw.qualities : [];
+    var cumbersome = hasQ(q, "Cumbersome");
+    if (cw && cw.kind === "torpedo") {
+      if (cumbersome) sa.salvo = false;
+      box.appendChild(h("label", { class: "check" }, h("input", { type: "checkbox", checked: sa.salvo, disabled: cumbersome ? true : null, onchange: function (e) { sa.salvo = e.target.checked; render(); } }),
+        cumbersome ? "Salvo (not with a Cumbersome torpedo)" : "Salvo: +1 damage, Area or Spread, 3 Threat instead of 1"));
+    }
+    if (cw && (hasQ(q, "Area or Spread") || (cw.kind === "torpedo" && sa.salvo))) box.appendChild(h("div", { class: "seg" }, ["spread", "area"].map(function (k) {
+      return h("button", { class: "btn small" + (sa.aos === k ? " on" : ""), onclick: function () { sa.aos = k; render(); } }, k === "spread" ? "Spread" : "Area");
+    })));
+    var eff = ship.effects || [], mine = function (k) { return eff.some(function (e) { return e.key === k; }); };
+    var tgt = tg.filter(function (x) { return x.id === sa.target; })[0], theirs = function (k) { return !!tgt && (tgt.effects || []).indexOf(k) >= 0; };
+    if (mine("targetingSolution")) {
+      var ssel = h("select", null, [h("option", { value: "" }, "roll for it")].concat((snap.systems || []).map(function (s) { var o = h("option", { value: s }, s); if (s === sa.system) o.selected = true; return o; })));
+      ssel.addEventListener("change", function () { sa.system = ssel.value; });
+      box.appendChild(h("label", { class: "field" }, "Targeting Solution: system hit", ssel));
+    } else sa.system = "";
+    if (theirs("weakness")) box.appendChild(h("label", { class: "check" }, h("input", { type: "checkbox", checked: sa.weakPierce, onchange: function (e) { sa.weakPierce = e.target.checked; } }),
+      "Use the weakness found as Piercing, instead of +2 damage"));
+    else sa.weakPierce = false;
+    var notes = [];
+    if (!ship.weaponsArmed) notes.push((ship.name || "The ship") + "'s weapons aren't armed: arm them first (Tactical \u2192 Prepare), or ask the GM.");
+    if (cumbersome) notes.push("Cumbersome: +1 Difficulty, added when you roll.");
+    if (mine("evasive")) notes.push("Your ship is evading: +1 Difficulty, added when you roll.");
+    if (theirs("attackPattern")) notes.push("The target is flying an Attack Pattern: \u22121 Difficulty, unless its pilot has Attack Run.");
+    if (theirs("modulate")) notes.push("The target's shields are modulated: +2 Resistance.");
+    if (mine("calibrateWeapons")) notes.push("Weapons calibrated: +1 damage.");
+    notes.forEach(function (n) { box.appendChild(h("div", { class: "sub" }, n)); });
+    return box;
+  }
+  function shipAttackBox(x, live, busy) {
+    var a = x.attack;
+    var box = h("div", { class: "xbox-card" }, h("div", { class: "row" }, h("b", { class: "grow" }, "Firing on " + a.target),
+      h("span", { class: "sub" }, a.weapon + (a.salvo ? " salvo" : "") + " \u00b7 damage " + a.damage + (a.devastating ? " \u00b7 " + a.devastating + " Devastating" : ""))));
+    if (a.applied) box.appendChild(h("div", { class: "sub" }, a.result ? "Damage applied: " + a.result.damage + " to " + a.target + " (" + a.result.system + " hit)." : "Damage applied."));
+    else if (!x.success) box.appendChild(h("div", { class: "sub" }, "Missed."));
+    else if (live) box.appendChild(h("div", { class: "row" }, h("span", { class: "sub grow" }, "Buy +1 Damage or Devastating Attack first if you want them."),
+      h("button", { class: "btn primary small", disabled: busy || !a.canApply ? true : null, onclick: function () { rollAct(x, "attack"); } }, "Apply damage")));
+    return box;
   }
 
   /* ---------------- extended tasks ---------------- */
@@ -790,11 +854,14 @@
     else r.ship = false;
     if (!a.attr) notes.push("pick the attribute");
     if (a.needs) notes.push("needs " + a.needs.join(" & "));
-    if (a.threat) notes.push("+" + a.threat + " Threat");
-    if (a.effect && !(a.effect === "personalAttack" && S.snap && S.snap.targets)) notes.push("the GM applies the result in MapTool");
+    if (a.threat) notes.push(a.effect === "shipAttack" && S.snap && S.snap.shipTargets ? "+1 Threat (3 for a salvo), added when you roll" : "+" + a.threat + " Threat");
+    var shipFire = a.effect === "shipAttack" && S.snap && S.snap.shipTargets && ship && ship.weapons;
+    if (a.effect && !(a.effect === "personalAttack" && S.snap && S.snap.targets) && !shipFire) notes.push("the GM applies the result in MapTool");
     r.label = a.name; r.actionName = a.name; r.actionNote = notes.join(", ");
     // A personal attack picks a target and a weapon; the Injury is applied from the result (Remote 0.9.1).
     if (a.effect === "personalAttack" && S.snap && S.snap.targets) { r.actionId = a.id; r.attack = { target: "", weapon: "", injury: "stun" }; }
+    // A weapons attack picks a target ship and one of the active ship's weapons; the damage is applied from the result (Remote 0.9.4).
+    if (shipFire) { r.actionId = a.id; r.shipAttack = { kind: a.weaponKind || "", target: "", weapon: "", salvo: false, aos: "spread", system: "", weakPierce: false }; }
     S.view = "sheet";
     render();
     var el = document.getElementById("rollcard");
