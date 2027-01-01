@@ -41,3 +41,5 @@ step gm t13-gm
 step gm t14-gm; step gm t15-gm
 # Challenges and time limits (1.12.0)
 step gm t16-gm; step pl t16-pl; step gm t16-gm2
+# A weapons attack through the shared ship hit (1.12.0)
+step gm t17-gm

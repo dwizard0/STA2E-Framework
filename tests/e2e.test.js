@@ -1370,6 +1370,64 @@ const VERSION = JSON.parse(fs.readFileSync(path.join(ROOT, "src/STA2e/library.js
     ok(/already been applied/.test(e91) && JSON.parse(M.tokens.npc1.props.Injuries).length === 1, "...once");
     await A.remoteRunners.rollAction("c1", { rollId: ar.rollId, action: "finish" });
     M.tokens.npc1.props.Injuries = "[]"; M.lib.Hits = {}; M.tokens.npc1.props.Kind = "Notable NPC";
+    // 0.9.4: ship weapons attacks from the phone
+    M.lib.ActiveShip = { id: "ship1", map: "Space" }; M.lib.Momentum = 4; M.lib.Threat = 6;
+    Object.assign(M.tokens.ship1.props, { Effects: "[]", WeaponsArmed: 1 }); Object.assign(M.tokens.ship2.props, { Effects: "[]", Breaches: "{}" }); delete M.tokens.ship2.props.Shields;
+    await A.loadAll();
+    const snapS = A.remoteSnapshot("c1");
+    ok(snapS.shipTargets.map(x => x.id).join() === "ship2" && snapS.ship.weapons.length === 2 && snapS.ship.weapons.every(w => w.damage > 0), "the snapshot lists the ships players can see as targets, and the active ship's weapons");
+    let es = ""; try { await A.remoteRunners.roll("c1", { tokenId: "pc1", attr: "Control", dept: "Security", difficulty: 2, actionId: "tac_fire_energy", atk: { target: "ship1", weapon: "Phaser Arrays" } }); } catch (e) { es = e.message; }
+    ok(/target ship you can see/.test(es), "the ship can't fire on itself");
+    es = ""; try { await A.remoteRunners.roll("c1", { tokenId: "pc1", attr: "Control", dept: "Security", difficulty: 2, actionId: "tac_fire_energy", atk: { target: "ship2", weapon: "Photon Torpedoes" } }); } catch (e) { es = e.message; }
+    ok(/energy weapons/.test(es), "Fire: Energy Weapon can't fire a torpedo");
+    M.tokens.ship1.props.Effects = JSON.stringify([{ key: "evasive", label: "Evasive Action" }]); await A.loadAll();
+    const shields0 = A.tok("ship2").p.Shields;
+    window.MockDice = [1, 2];
+    const fr = await A.remoteRunners.roll("c1", { tokenId: "pc1", attr: "Control", dept: "Security", difficulty: 2, actionId: "tac_fire_energy", atk: { target: "ship2", weapon: "Phaser Arrays", aos: "spread" } });
+    ok(fr.success && fr.difficulty === 3 && /Evasive Action/.test(fr.diffParts.join()) && fr.attack && fr.attack.ship && fr.attack.canApply, "a weapons attack: +1 Difficulty for the ship's own Evasive Action, and Apply damage offered");
+    ok(fr.spends.some(s => s.key === "devastating" && s.cost === 1) && fr.spends.some(s => s.key === "damage") && !fr.spends.some(s => s.key === "areaTarget"), "Arrays fired as Spread: Devastating Attack costs 1; no extra Area target");
+    await A.remoteRunners.rollAction("c1", { rollId: fr.rollId, action: "spend", key: "devastating" });
+    const fr2 = await A.remoteRunners.rollAction("c1", { rollId: fr.rollId, action: "spend", key: "devastating" });
+    ok(fr2.attack.devastating === 2 && fr2.spends.some(s => s.key === "devastating"), "with Spread, Devastating Attack is Repeatable");
+    window.MockDice = [5, 10, 15];   // the system hit, then one per Devastating Attack
+    const fa = await A.remoteRunners.rollAction("c1", { rollId: fr.rollId, action: "attack" });
+    await A.loadAll();
+    ok(fa.attack.applied && fa.attack.result && fa.attack.result.damage > 0 && A.tok("ship2").p.Shields < shields0 && /fires on Klingon Bird-of-Prey/.test(M.log.map(l => l.html).join()),
+      "Apply damage: the same hit as from the window (shields " + shields0 + " to " + A.tok("ship2").p.Shields + ")");
+    ok(!fa.spends.some(s => s.key === "damage" || s.key === "devastating"), "no more damage spends once it's applied");
+    es = ""; try { await A.remoteRunners.rollAction("c1", { rollId: fr.rollId, action: "attack" }); } catch (e) { es = e.message; }
+    ok(/already been applied/.test(es), "...and it's applied once");
+    await A.remoteRunners.rollAction("c1", { rollId: fr.rollId, action: "finish" });
+    M.tokens.ship1.props.Effects = "[]"; M.lib.Threat = 6; await A.loadAll();
+    window.MockDice = [1, 2];
+    const tr = await A.remoteRunners.roll("c1", { tokenId: "pc1", attr: "Control", dept: "Security", difficulty: 3, actionId: "tac_fire_torpedo", atk: { target: "ship2", weapon: "Photon Torpedoes", salvo: true, aos: "area" } });
+    ok(M.lib.Threat === 9 && tr.attack.salvo && tr.spends.some(s => s.key === "areaTarget") && tr.spends.some(s => s.key === "devastating" && s.cost === 2),
+      "a torpedo salvo adds 3 Threat; fired as Area it offers the extra target, and Devastating Attack costs 2 (Threat " + M.lib.Threat + ")");
+    await A.remoteRunners.rollAction("c1", { rollId: tr.rollId, action: "finish" });
+    Object.assign(M.tokens.ship2.props, { Effects: "[]", Breaches: "{}" }); delete M.tokens.ship2.props.Shields; M.lib.Threat = 6; await A.loadAll();
+    // 0.9.4: assists from the phone
+    M.lib.Assists = {}; M.lib.Momentum = 3; M.lib.Settings = {}; await A.loadAll();
+    const atg = A.remoteSnapshot("c1").assistTargets;
+    ok(atg.some(x => x.id === "pc2") && atg.some(x => x.id === "ship1" && x.ship) && !atg.some(x => x.id === "npc1"), "the snapshot lists who can be assisted: characters and ships players can see, not the GM's NPCs");
+    window.MockDice = [1];
+    const asv = await A.remoteRunners.roll("c1", { mode: "assist", tokenId: "pc1", attr: "Control", dept: "Engineering", assistFor: ["pc2"], actionId: "any_assist" });
+    const bk = ((M.lib.Assists || {}).pc2 || [])[0];
+    ok(asv.assist && asv.assist.successes === 2 && !asv.open && bk && bk.fromId === "pc1" && bk.dice.join() === "1" && bk.tn === 14 && /banked to help Dr\. Yilil/.test(M.log[M.log.length - 1].html),
+      "an assist from the phone rolls 1d20 and banks it for Dr. Yilil's next task");
+    es = ""; try { await A.remoteRunners.roll("c1", { mode: "assist", tokenId: "pc1", attr: "Control", dept: "Engineering", assistFor: ["pc2"], buy: 1 }); } catch (e) { es = e.message; }
+    ok(/Assistants roll 1d20/.test(es), "buying dice for an assist needs the GM's setting");
+    es = ""; try { await A.remoteRunners.roll("c1", { mode: "assist", tokenId: "pc1", attr: "Control", dept: "Engineering", assistFor: ["pc2", "ship1"], actionId: "any_assist" }); } catch (e) { es = e.message; }
+    ok(/one character/.test(es), "Assist helps one character");
+    window.MockDice = [5, 6];
+    await A.remoteRunners.roll("c1", { mode: "assist", tokenId: "pc1", attr: "Control", dept: "Command", assistFor: ["pc2", "ship1"], actionId: "cmd_assist" });
+    ok(M.lib.Assists.pc2.length === 2 && (M.lib.Assists.ship1 || []).length === 1, "Assist (Command) can help two");
+    window.MockDice = [5];
+    await A.remoteRunners.roll("c1", { mode: "assist", tokenId: "pc1", attr: "Control", dept: "Command", assistFor: ["pc2"], actionId: "cmd_direct" });
+    ok(M.lib.Momentum === 2 && M.lib.Assists.pc2.length === 3, "Direct costs 1 Momentum (pool " + M.lib.Momentum + ")");
+    M.lib.Settings = { assistBuyDice: true }; M.lib.Momentum = 3; await A.loadAll(); window.MockDice = [7, 8];
+    const ab2 = await A.remoteRunners.roll("c1", { mode: "assist", tokenId: "pc1", attr: "Control", dept: "Engineering", assistFor: ["pc2"], buy: 1 });
+    ok(ab2.dice.length === 2 && M.lib.Momentum === 2, "with the GM's setting, an assistant can buy a die");
+    M.lib.Assists = {}; M.lib.Settings = {}; await A.loadAll();
     // 0.8.2: awards that always apply (Exploration Guide p.17) have nothing to use
     M.tokens.pc1.props.Awards = JSON.stringify([held("RigelCup")]); await A.loadAll();
     const rc = A.remoteSnapshot("c1").characters[0].awards[0];
@@ -1571,6 +1629,38 @@ const VERSION = JSON.parse(fs.readFileSync(path.join(ROOT, "src/STA2e/library.js
       await p3.click("button.btn.go.big");
       okp(await waitFor(() => gm(() => { const x = MockBackend.lib.Extended.list[0]; return x.keyTasks[1].done && x.timeUsed === 1; })), "Done completes Seal the doors and records 1 round");
       await gm(() => { MockBackend.lib.Extended = { list: [] }; return App.loadAll(); });
+      // 0.9.4: a weapons attack from the phone
+      await gm(async () => { const M = MockBackend; M.lib.ActiveShip = { id: "ship1", map: "Space" }; Object.assign(M.tokens.ship1.props, { Effects: "[]", WeaponsArmed: 1 });
+        Object.assign(M.tokens.ship2.props, { Effects: "[]", Breaches: "{}" }); delete M.tokens.ship2.props.Shields; M.lib.Momentum = 2; M.lib.Threat = 6; await App.loadAll(); App.X.lastSnapAt = 0; });
+      await waitFor(() => p3.evaluate(() => !!(window.STAPlayer.S.snap && window.STAPlayer.S.snap.shipTargets && window.STAPlayer.S.snap.shipTargets.length)));
+      await p3.click("nav button:has-text('Actions')");
+      await p3.click("nav.tabs.wrap button:has-text('Tactical')");
+      await p3.click("section.card.action:has(b:text-is('Fire: Energy Weapon')) button:has-text('Roll')");
+      okp(await waitFor(() => p3.evaluate(() => { const l = [...document.querySelectorAll("label.field")].find(x => /^Target ship/.test(x.textContent)); return !!l && [...l.querySelectorAll("option")].some(o => /Klingon Bird-of-Prey/.test(o.textContent)); })),
+        "Fire: Energy Weapon asks for a target ship players can see, and a weapon");
+      await p3.selectOption("label.field:has-text('Target ship') select", "ship2");
+      await gm(() => { window.MockDice = [1, 2, 3, 4]; });
+      await p3.click("button.btn.primary.big");
+      okp(await waitFor(async () => /Firing on Klingon Bird-of-Prey/.test(await text())), "the result shows the attack, with Apply damage");
+      await p3.click("button:has-text('Apply damage')");
+      okp(await waitFor(() => gm(() => /fires on Klingon Bird-of-Prey/.test(MockBackend.log.map(l => l.html).join()))) && await waitFor(async () => /Damage applied: \d+ to Klingon Bird-of-Prey/.test(await text())),
+        "Apply damage from the phone hits the target");
+      await p3.click("button.btn.go.big");
+      await gm(async () => { const M = MockBackend; Object.assign(M.tokens.ship2.props, { Effects: "[]", Breaches: "{}" }); delete M.tokens.ship2.props.Shields; await App.loadAll(); });
+      // 0.9.4: an assist from the phone
+      await gm(async () => { MockBackend.lib.Assists = {}; await App.loadAll(); App.X.lastSnapAt = 0; });
+      await waitFor(() => p3.evaluate(() => !!(window.STAPlayer.S.snap && window.STAPlayer.S.snap.assistTargets)));
+      await p3.click("nav button:has-text('Actions')");
+      await p3.click("nav.tabs.wrap button:has-text('Any Station')");
+      await p3.click("section.card.action:has(b:text-is('Assist')) button:has-text('Roll')");
+      await p3.click(".grid.attrs .tile:has-text('Control')");
+      await p3.click(".grid.depts .tile:has-text('Engineering')");
+      await p3.selectOption("label.field:has-text('Assisting') select", "pc2");
+      await gm(() => { window.MockDice = [3]; });
+      await p3.click("button.btn.primary.big");
+      okp(await waitFor(async () => /BANKED/.test(await text()) && /banked to help Dr\. Yilil/.test(await text())), "an assist from the phone: the result says it's banked for Dr. Yilil");
+      okp(await gm(() => ((MockBackend.lib.Assists || {}).pc2 || []).length === 1), "...and the die waits for Dr. Yilil's next task");
+      await gm(async () => { MockBackend.lib.Assists = {}; await App.loadAll(); });
       await p3.close();
       await gm(() => { const M = MockBackend; M.tokens.pc1.props.Awards = "[]"; M.tokens.pc1.props.AwardUses = "{}"; M.tokens.pc1.props.Injuries = "[]"; M.lib.Hits = {};
         const chk = document.querySelector("input[type=checkbox]"); if (chk && chk.checked) chk.click(); });

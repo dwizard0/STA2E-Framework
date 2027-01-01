@@ -1682,6 +1682,121 @@ input.join { font-family: monospace; font-size: 11px; color: var(--cyan); }
     });
   };
 
+  /* ---------------- ship effects, Shaken and damage (shared with the remote add-on) ---------------- */
+  A.hasEffect = function (ship, key) { return !!ship && (ship.p.Effects || []).some(function (e) { return e.key === key; }); };
+  A.pushEffect = function (ship, key, label, extra) {
+    return A.refreshTokens([ship]).then(function () {
+      var eff = (ship.p.Effects || []).filter(function (e) { return e.key !== key; });
+      eff.push(Object.assign({ key: key, label: label }, extra || {}));
+      return A.saveToken(ship, { Effects: eff });
+    });
+  };
+  /* Shaken (p.308-309): NPC ships always Brace for Impact. For other ships the commanding officer (or highest-ranking
+   * character) picks a result or rolls for it, so damage leaves a "Shaken" effect on the ship and the Ship tab offers
+   * the choice. A roll of 19-20 is Roll Again. */
+  (function () {
+    var BRACE = { key: "brace", label: "Brace for Impact: no major action next turn" };
+    var LOSING_POWER = { key: "losingPower", label: "Losing Power: next Regain Power +1 Difficulty" };
+    function withEffect(list, e) { return list.filter(function (x) { return x.key !== e.key; }).concat([Object.assign({}, e)]); }
+    function pendingIn(list) { var e = list.filter(function (x) { return x.key === "shaken"; })[0]; return e ? Math.max(1, num(e.count, 1)) : 0; }
+    function pendingEffect(n) { return { key: "shaken", label: n > 1 ? "Shaken ×" + n + ": pick results" : "Shaken: pick a result", count: n }; }
+    A.shaken = { BRACE: BRACE, LOSING_POWER: LOSING_POWER, withEffect: withEffect, pendingIn: pendingIn, pendingEffect: pendingEffect };
+    A.shakenPending = function (ship) { return ship ? pendingIn(ship.p.Effects || []) : 0; };
+    // n Shaken results from one attack. Returns the ship's new Effects list and a line for the damage card.
+    A.addShaken = function (ship, effects, n) {
+      if (A.isNPC(ship)) return { effects: withEffect(effects, BRACE),
+        row: "<b>Shaken:</b> Brace for Impact! " + A.esc(ship.name) + " can't take a major action on its next turn (NPC ships always brace)." };
+      var total = pendingIn(effects) + n;
+      return { effects: withEffect(effects, pendingEffect(total)),
+        row: "<b>Shaken" + (n > 1 ? " ×" + n : "") + ":</b> " + A.esc(ship.name) + "'s commanding officer picks a result on the Ship tab, or rolls for it." };
+    };
+  })();
+  // What new breaches did to a ship (p.311): critical damage, then destroyed by any further breach.
+  A.damageStateRows = function (ship, np) {
+    var R = root.Rules;
+    if (R.shipDestroyed(np)) return R.shipDestroyed(ship.p) ? [] : ['<font color="#b3261e"><b>' + A.esc(ship.name) + " is DESTROYED.</b></font>"];
+    if (R.criticalDamage(np)) return R.criticalDamage(ship.p) ? [] : ['<font color="#b3261e"><b>CRITICAL DAMAGE: ' + A.esc(ship.name) + " can no longer function. Any further breach destroys it.</b></font>"];
+    return [];
+  };
+  // Area and Spread for a ship attack. Arrays (p.228) and torpedo salvos (p.229) give "Area or Spread", chosen by the
+  // attacker when the attack is made; atk.aos holds that choice. w = { raw: the ship's weapon entry, prof: its profile }.
+  A.shipAttackQualities = function (atk, w) {
+    var R = root.Rules, q = w ? w.prof.qualities : [];
+    var choose = R.hasQuality(q, "Area or Spread") || (!!atk.salvo && !!w && w.raw.kind === "torpedo");
+    var pick = atk.aos === "area" ? "area" : "spread";
+    var plainArea = q.some(function (x) { return /^area$/i.test(String(x).trim()); });
+    return { choose: choose, pick: pick, spread: R.hasQuality(q, "Spread") || (choose && pick === "spread"), area: plainArea || (choose && pick === "area") };
+  };
+  // A ship weapon's hit on its target (pp.305-311), shared by the window and the remote add-on's runners. Re-reads both
+  // ships. raw: the attacking ship's weapon entry; o = { extraDamage, devastating (how many), salvo, aos ("area" or
+  // "spread"), weakPierce (use a found weakness as Piercing instead of +2), system (chosen with a Targeting Solution),
+  // comps (complications reducing the damage) }. Saves the target's shields, breaches and effects, removes the effects
+  // the attack used, posts the chat card, and resolves { rows, damage, system }.
+  A.applyShipHit = function (atkShip, target, raw, o) {
+    o = o || {};
+    var R = root.Rules;
+    return A.refreshTokens([target, atkShip]).then(function () {
+      var cur = (atkShip.p.ShipWeapons || []).filter(function (x) { return x.name === raw.name && x.kind === raw.kind; })[0] || raw;
+      var w = { raw: cur, prof: R.weaponProfile(atkShip.p, cur) };
+      var q = w.prof.qualities, notes = [];
+      var dmg = w.prof.damage + num(o.extraDamage, 0);
+      if (o.salvo && cur.kind === "torpedo") { dmg += 1; notes.push("Salvo +1"); }
+      // Effects this attack uses up. They're removed in the attack's own saves, once the damage is saved.
+      var usedAtk = [], usedTgt = [];
+      if (A.hasEffect(atkShip, "calibrateWeapons")) { usedAtk.push("calibrateWeapons"); dmg += 1; notes.push("Calibrated +1"); }
+      var piercing = R.hasQuality(q, "Piercing");
+      if (A.hasEffect(target, "weakness")) { usedTgt.push("weakness"); if (o.weakPierce) { piercing = true; notes.push("Weakness: Piercing"); } else { dmg += 2; notes.push("Weakness +2"); } }
+      var tsol = A.hasEffect(atkShip, "targetingSolution"); if (tsol) usedAtk.push("targetingSolution");
+      var extraRes = A.hasEffect(target, "modulate") ? 2 : 0;
+      var comps = Math.max(0, num(o.comps, 0));
+      var chosen = tsol && o.system && R.SYSTEMS.indexOf(o.system) >= 0 ? o.system : "";
+      var aq = A.shipAttackQualities({ salvo: !!o.salvo, aos: o.aos }, w);
+      if (aq.choose) notes.push(aq.pick === "area" ? "Area" : "Spread");
+      var nDev = Math.max(0, num(o.devastating, 0));
+      // d20s: [0] system hit, [1..] one extra system per Devastating Attack.
+      return A.rollDice(1 + nDev).then(function (v) {
+        var sys = chosen || R.systemFromD20(v[0]);
+        var out = R.applyShipDamage(target.p, { damage: dmg, piercing: piercing, depleting: R.hasQuality(q, "Depleting"),
+          highYield: R.hasQuality(q, "High Yield"), extraResistance: extraRes, complications: comps, system: sys });
+        var breaches = R.addBreaches(target.p.Breaches, sys, out.breaches);
+        var shields = out.shieldsAfter;
+        var rows = [];
+        rows.push("<b>" + out.final + " damage</b> (" + dmg + (piercing ? ", Piercing" : " - Resistance " + out.resistance) + (comps ? ", -" + comps + " for complications" : "") + ")" +
+          (notes.length ? ' <font size="-1">' + A.esc(notes.join(", ")) + "</font>" : ""));
+        rows.push("Shields " + out.shieldsBefore + " &rarr; " + shields + " / " + R.shieldsMax(target.p));
+        out.notes.forEach(function (n) { rows.push(A.esc(n)); });
+        if (out.breaches) rows.push("<b>" + out.breaches + " breach" + (out.breaches > 1 ? "es" : "") + " to " + sys + "</b>" + (chosen ? " (Targeting Solution)" : " (d20: " + v[0] + ")"));
+        // p.307: each Devastating Attack hits another rolled system for half the attack's damage, rounded up.
+        for (var di = 0; di < nDev; di++) {
+          var sys2 = R.systemFromD20(v[1 + di]);
+          var half = Math.ceil(dmg / 2);
+          var tmp = Object.assign({}, target.p, { Shields: shields });
+          var out2 = R.applyShipDamage(tmp, { damage: half, piercing: piercing, depleting: R.hasQuality(q, "Depleting"), highYield: R.hasQuality(q, "High Yield"), extraResistance: extraRes, system: sys2 });
+          shields = out2.shieldsAfter;
+          breaches = R.addBreaches(breaches, sys2, out2.breaches);
+          rows.push("Devastating Attack" + (nDev > 1 ? " " + (di + 1) : "") + ": " + sys2 + " takes " + out2.final + " (shields &rarr; " + shields + ")" + (out2.breaches ? ", <b>" + out2.breaches + " breach(es)</b>" : ""));
+          out.shakenCount += out2.shakenCount;
+        }
+        var ch = { Shields: shields, Breaches: breaches };
+        if (out.shakenCount) {
+          var shk = A.addShaken(target, target.p.Effects || [], out.shakenCount);
+          ch.Effects = shk.effects; rows.push(shk.row);
+        }
+        // p.227: Dampening drains the target's Reserve Power.
+        if (R.hasQuality(q, "Dampening") && target.p.ReservePower) { ch.ReservePower = 0; rows.push("Dampening: " + A.esc(target.name) + " loses its Reserve Power."); }
+        if (usedTgt.length) ch.Effects = (ch.Effects || target.p.Effects || []).filter(function (e) { return usedTgt.indexOf(e.key) < 0; });
+        var np = Object.assign({}, target.p, { Breaches: breaches });
+        R.SYSTEMS.forEach(function (s) { if (R.systemDestroyed(np, s) && !R.systemDestroyed(target.p, s)) rows.push("<b>" + s + " DESTROYED.</b>"); });
+        rows = rows.concat(A.damageStateRows(target, np));
+        return A.saveToken(target, ch).then(function () {
+          var jobs = [A.chat(A.card(atkShip.name + " fires on " + target.name, w.prof.name, rows, "#b3261e"))];
+          if (usedAtk.length) jobs.push(A.saveToken(atkShip, { Effects: (atkShip.p.Effects || []).filter(function (e) { return usedAtk.indexOf(e.key) < 0; }) }));
+          return Promise.all(jobs).then(function () { return { rows: rows, damage: out.final, system: sys }; });
+        });
+      });
+    });
+  };
+
   // An opposed Difficulty applies to this token's next task: not to whoever set it, and only to the one it was set
   // against, if any (shared with the remote add-on's runners).
   A.opposedFor = function (opp, tokenId) {
@@ -2354,7 +2469,23 @@ input.join { font-family: monospace; font-size: 11px; color: var(--cyan); }
       effects: (p.Effects || []).map(function (e) { return { key: e.key, label: e.label || e.key }; }),
       reservePower: num(p.ReservePower, 0) ? 1 : 0, shieldsRaised: num(p.ShieldsRaised, 1) ? 1 : 0, weaponsArmed: num(p.WeaponsArmed, 0) ? 1 : 0,
       regainAttempts: num(p.RegainAttempts, 0), shields: num(p.Shields, 0), shieldsMax: R.shieldsMax(p),
-      critical: R.criticalDamage(p) ? 1 : 0 };
+      critical: R.criticalDamage(p) ? 1 : 0,
+      // Remote 0.9.4: the weapons it can fire from the phone.
+      weapons: (p.ShipWeapons || []).map(function (w) {
+        var prof = R.weaponProfile(p, w);
+        return { name: w.name, kind: w.kind, label: prof.name, damage: prof.damage, range: prof.range || "", qualities: prof.qualities.slice() };
+      }) };
+  }
+  // Who a remote player can assist (Remote 0.9.4): characters and ships players can see, except NPCs on the GM's side.
+  function assistTargetSnapshot() {
+    return S.order.map(A.tok).filter(function (t) { return t && t.isSTA && t.pv === true && (t.isShip || !A.paysAsNPC(t)); })
+      .map(function (t) { return { id: t.id, name: t.name, ship: !!t.isShip }; });
+  }
+  // Ships players can see (api/ctx's pv flag), other than the active ship: targets for a weapons attack (Remote 0.9.4).
+  function shipTargetSnapshot() {
+    var me = A.activeShip();
+    return S.order.map(A.tok).filter(function (t) { return t && t.isSTA && t.isShip && t.pv === true && (!me || t.id !== me.id); })
+      .map(function (t) { return { id: t.id, name: t.name, map: t.map, effects: (t.p.Effects || []).map(function (e) { return e.key; }) }; });
   }
   // Extended tasks and challenges players can roll toward: not hidden, not finished, not consequences (pp.268-271).
   function extendedSnapshot() {
@@ -2385,7 +2516,7 @@ input.join { font-family: monospace; font-size: 11px; color: var(--cyan); }
     return {
       connection: c ? c.name : "",
       pools: { momentum: S.lib.Momentum, threat: S.lib.Threat, momentumCap: R.MOMENTUM_CAP },
-      settings: { freeDiceCheap: !!(S.lib.Settings && S.lib.Settings.freeDiceCheap) },
+      settings: { freeDiceCheap: !!(S.lib.Settings && S.lib.Settings.freeDiceCheap), assistBuyDice: !!(S.lib.Settings && S.lib.Settings.assistBuyDice) },
       mods: { persistent: num(dp.value, 0), persistentReason: dp.reason || "", oneTime: num(dot.value, 0), oneTimeReason: dot.reason || "" },
       characters: assignedTokens(cid).map(charSnapshot),
       openRoll: X.open[cid] && X.open[cid].ev ? rollView(X.open[cid], false) : null,
@@ -2393,6 +2524,8 @@ input.join { font-family: monospace; font-size: 11px; color: var(--cyan); }
       extended: extendedSnapshot(),
       opposed: opposedSnapshot(cid),
       targets: targetSnapshot(),
+      shipTargets: shipTargetSnapshot(),
+      assistTargets: assistTargetSnapshot(),
       attributes: R.ATTRIBUTES, departments: R.DEPARTMENTS, systems: R.SYSTEMS
     };
   }
@@ -2435,9 +2568,26 @@ input.join { font-family: monospace; font-size: 11px; color: var(--cyan); }
     { key: "stress", label: "Recover 1 Stress", cost: 2, max: 3 },
     { key: "progress", label: "Additional Progress (+1 Impact)", cost: 2, extended: true },   // p.270, extended tasks only
     { key: "faster", label: "Faster", cost: 2, timed: true },                                    // p.270: -1 interval, to a minimum of 1
-    { key: "severity", label: "+1 Severity", cost: 2, attack: true, max: 2 }                      // p.292: at most +2; Intense makes it 1
+    { key: "severity", label: "+1 Severity", cost: 2, attack: true, max: 2 },                     // p.292: at most +2; Intense makes it 1
+    { key: "damage", label: "+1 Damage", cost: 2, shipAttack: true },                            // p.227: Intense or Depleting make it 1
+    { key: "devastating", label: "Devastating Attack", cost: 2, shipAttack: true },              // p.307: once; with Spread 1 and Repeatable
+    { key: "areaTarget", label: "Extra target (Area)", cost: 1, shipAttack: true }                // p.227: the GM resolves the extra target
   ];
-  function spendCost(res, sp) { return sp.key === "severity" && res.attack && R.hasQuality(res.attack.weapon.qualities || [], "Intense") ? 1 : sp.cost; }
+  function spendCost(res, sp) {
+    if (sp.key === "severity" && res.attack && R.hasQuality(res.attack.weapon.qualities || [], "Intense")) return 1;
+    var sa = res.shipAttack;
+    if (sp.key === "damage" && sa && (sa.intense || sa.depleting)) return 1;
+    if (sp.key === "devastating" && sa && sa.spread) return 1;
+    return sp.cost;
+  }
+  // A ship attack's spends, until its damage is applied: Devastating Attack once unless Spread; the extra target with Area.
+  function shipSpendOK(res, sp) {
+    var sa = res.shipAttack;
+    if (!sa || sa.applied) return false;
+    if (sp.key === "devastating") return sa.spread || num(sa.devastating, 0) < 1;
+    if (sp.key === "areaTarget") return !!sa.area;
+    return true;
+  }
   X.open = {};   // connection id -> open roll
 
   function saveOpen() {
@@ -2496,14 +2646,22 @@ input.join { font-family: monospace; font-size: 11px; color: var(--cyan); }
       awards: finished ? [] : resultAwardOptions(res, t), awardsUsed: (res.awardsUsed || []).map(function (k) { return awardNamed(t, k); }),
       spends: res.success && !res.sac ? SPENDS.filter(function (x) {
         return (!x.extended || (res.extendedId && !res.xResult && res.xKind !== "challenge")) && (!x.timed || canGoFaster(res)) &&
-          (!x.attack || (res.attack && !res.attack.applied && num(res.attack.extraSeverity, 0) < x.max));
+          (!x.attack || (res.attack && !res.attack.applied && num(res.attack.extraSeverity, 0) < x.max)) && (!x.shipAttack || shipSpendOK(res, x));
       }).map(function (x) { return { key: x.key, label: x.key === "faster" ? "Faster: \u22121 " + timedState(res).interval : x.label, cost: spendCost(res, x), max: x.max || 0 }; }) : [],
-      attack: res.attack ? attackView(res) : null,
+      attack: res.attack ? attackView(res) : res.shipAttack ? shipAttackView(res) : null,
       extended: res.extendedId ? extendedView(res) : null, assistsUsed: (res.assistSpecs || []).map(function (a) { return a.name; }),
       allies: res.success && !res.sac ? allies(res) : []
     };
     if (finished) { v.banked = res.banked || 0; v.lost = res.lost || 0; }
     return v;
+  }
+
+  /* ---------------- ship weapons attacks (pp.305-307) ---------------- */
+  function shipAttackView(res) {
+    var sa = res.shipAttack, tg = A.tok(sa.targetId);
+    return { ship: true, target: tg ? tg.name : sa.targetName, weapon: sa.weaponName, kind: sa.kind, salvo: !!sa.salvo, aos: sa.aos || "",
+      damage: num(sa.damage, 0) + num(sa.extraDamage, 0) + (sa.salvo ? 1 : 0), devastating: num(sa.devastating, 0), system: sa.system || "",
+      applied: !!sa.applied, canApply: !!res.success && !sa.applied && !!tg, result: sa.result || null };
   }
 
   /* ---------------- personal attacks (p.290-292) ---------------- */
@@ -2637,6 +2795,8 @@ input.join { font-family: monospace; font-size: 11px; color: var(--cyan); }
     if (ev.ship) rows.push(A.diceHtml(ev.ship.dice, ev.ship.name) + (ev.ship.rerouted ? ' <font size="-1">(Reserve Power: counts as a 1, complications doubled)</font>' : ""));
     if (res.extendedId) rows.push('<font size="-1">' + (res.xKind === "challenge" ? "Toward challenge" : "Toward extended task") + ": " + esc(res.xName) + "</font>");
     if (res.attack) rows.push('<font size="-1">Attack on ' + esc(res.attack.targetName) + " with " + esc(res.attack.weapon.name) + "</font>");
+    if (res.shipAttack) rows.push('<font size="-1">' + esc(res.shipAttack.shipName) + " fires on " + esc(res.shipAttack.targetName) + " with " + esc(res.shipAttack.weaponName) +
+      (res.shipAttack.salvo ? " (salvo)" : "") + (res.torpThreat ? " &middot; +" + res.torpThreat + " Threat" : "") + "</font>");
     if (ev.ship && !ev.helpersCount) rows.push("<i>Leader scored no successes, so the ship's assist doesn't count.</i>");
     var extras = [];
     if (res.bonusDice) extras.push(res.bonusDice + " bonus d20 (free)");
@@ -2650,7 +2810,79 @@ input.join { font-family: monospace; font-size: 11px; color: var(--cyan); }
     return A.card(res.name + (res.label ? ": " + res.label : ""), "remote roll", rows, "#f29c38");
   }
 
+  /* ---------------- assists (p.256) ----------------
+   * Remote 0.9.4: the assistant rolls 1d20 (more only when the GM allows buying dice for assists) with their attribute
+   * and department, and the dice are banked for the next task of the one they help, as from the STA 2E window. Direct
+   * costs 1 Momentum, and the Christopher Pike Medal of Valor makes its die a 1 (p.173). The roll finishes at once.
+   */
+  function runAssist(cid, cmd) {
+    var t = charFor(cid, cmd), p = t.p;
+    var attr = String(cmd.attr || ""), dept = String(cmd.dept || "");
+    if (R.ATTRIBUTES.indexOf(attr) < 0 || R.DEPARTMENTS.indexOf(dept) < 0) throw new Error("Pick an attribute and a department.");
+    var focus = String(cmd.focus || "");
+    if (focus && (p.Focuses || []).indexOf(focus) < 0) throw new Error("That focus isn't on the character sheet.");
+    var act = cmd.actionId ? actionById(String(cmd.actionId)) : null;
+    if (act && act.mode !== "assist") act = null;
+    var max = act && act.maxTargets ? num(act.maxTargets, 1) : 1;
+    var ids = (Array.isArray(cmd.assistFor) ? cmd.assistFor : [cmd.assistFor]).map(function (x) { return String(x || ""); })
+      .filter(function (id, i, a) { return id && a.indexOf(id) === i; });
+    if (!ids.length) throw new Error("Pick who you're assisting.");
+    if (ids.length > max) throw new Error("You can assist " + (max === 1 ? "one character" : "up to " + max + " characters") + " with this.");
+    var helped = ids.map(A.tok);
+    if (helped.some(function (x) { return !x || !x.isSTA || x.id === t.id || x.pv !== true; })) throw new Error("Pick someone you can see to assist.");
+    var allowBuy = !!(S.lib.Settings && S.lib.Settings.assistBuyDice);
+    var buy = allowBuy ? R.clamp(num(cmd.buy, 0), 0, 3) : 0;
+    if (!allowBuy && num(cmd.buy, 0) > 0) throw new Error("Assistants roll 1d20 (p.256). The GM can allow buying more in GM \u2192 Settings.");
+    var payThreat = cmd.pay === "threat";
+    var direct = !!act && act.name === "Direct";
+    var awardsAsked = (Array.isArray(cmd.awards) ? cmd.awards : []).map(String).filter(function (k, i, a) { return a.indexOf(k) === i; });
+    var offered = Ops.preRollAwards(p, S.lib.Mission, { mode: "assist", direct: direct }).map(function (x) { return x.key; });
+    awardsAsked.forEach(function (k) { if (offered.indexOf(k) < 0) throw new Error(awardNamed(t, k) + " can't be used on this roll (not held, or already used this mission)."); });
+    var pike = awardsAsked.indexOf("PikeMedalOfValor") >= 0;
+    var actMomentum = act && act.cost ? num(act.cost.momentum, 0) : 0;
+    var before = X.open[cid] ? finishOpen(cid, "started another roll") : Promise.resolve();
+    return before.then(function () { return A.refreshPools(); }).then(function () {
+      var cost = Ops.buyCost(buy, 0, S.lib.Settings);
+      var mom = (payThreat ? 0 : cost) + actMomentum, thr = payThreat ? cost : 0;
+      if (mom > S.lib.Momentum) throw new Error("Not enough Momentum in the pool (" + S.lib.Momentum + ") for " + (actMomentum ? act.name + " (" + actMomentum + ")" : "") +
+        (actMomentum && cost && !payThreat ? " and " : "") + (cost && !payThreat ? buy + " bought dice (" + cost + ")" : "") + ".");
+      var pay = mom || thr ? A.addPools(-mom, thr, true) : Promise.resolve();
+      var n = 1 + buy, rollN = pike ? n - 1 : n;
+      return pay.then(function () { return rollN > 0 ? A.rollDice(rollN) : []; }).then(function (vals) {
+        var dice = (vals || []).map(function (v) { return num(v, 20); });
+        if (pike) dice.unshift(1);
+        var tn = p[attr] + p[dept], critMax = R.critMaxFor(p[dept], !!focus), compRange = R.clamp(num(cmd.compRange, 1), 1, 5);
+        var ev = R.evaluateTask({ difficulty: 0, compRange: compRange, leader: { tn: tn, critMax: critMax, dice: dice } });
+        var bank = {};
+        helped.forEach(function (x) {
+          bank[x.id] = [{ id: A.uid(), fromId: t.id, fromName: t.name, attr: attr, dept: dept, focus: focus, tn: tn, critMax: critMax, dice: dice.slice(), at: Date.now() }];
+        });
+        var names = helped.map(function (x) { return x.name; }).join(" and ");
+        var rows = [esc(attr + " + " + dept) + " &middot; TN " + tn + " &middot; crit 1-" + critMax + (focus ? " (" + esc(focus) + ")" : ""),
+          A.diceHtml(ev.leaderDice, t.name) + (pike ? ' <font size="-1">(Christopher Pike Medal of Valor: one die set to 1)</font>' : ""),
+          "<b>" + ev.leaderSuccesses + " success" + (ev.leaderSuccesses === 1 ? "" : "es") + "</b> banked to help " + esc(names) +
+            (ev.complications ? ' &middot; <font color="#b3261e"><b>' + ev.complications + " complication" + (ev.complications > 1 ? "s" : "") + "</b></font> (on their task)" : "")];
+        var paid = [];
+        if (actMomentum) paid.push(act.name + " " + actMomentum + " Momentum");
+        if (cost) paid.push("bought " + buy + " d20 for " + cost + " " + (payThreat ? "Threat (added to the GM's pool)" : "Momentum"));
+        if (paid.length) rows.push('<font size="-1">' + esc(paid.join(" \u00b7 ")) + "</font>");
+        var jobs = [A.changeAssists(bank, null), A.chat(A.card(t.name + ": " + (act ? act.name : "Assist"), "remote roll", rows, "#b69ae0"))];
+        if (pike) jobs.push(useAward(t, "PikeMedalOfValor"));
+        return Promise.all(jobs).then(function () {
+          logLine(connName(cid) + ": " + t.name + " assists " + names + " (" + ev.leaderSuccesses + " banked)");
+          function dv(d) { return { value: d.value, successes: d.successes, comp: !!d.comp }; }
+          return { rollId: A.uid(), v: 1, open: false, assist: { helped: helped.map(function (x) { return x.name; }), successes: ev.leaderSuccesses, complications: ev.complications },
+            name: t.name, tokenId: t.id, attr: attr, dept: dept, focus: focus, tn: tn, critMax: critMax, difficulty: 0, diffParts: [], compRange: compRange, bonusDice: 0,
+            dice: ev.leaderDice.map(dv), successes: ev.leaderSuccesses, success: true, sac: false, momentum: 0, rollLeft: 0, bonusLeft: 0, pool: S.lib.Momentum,
+            comps: [], complications: 0, spentLog: [], canReroll: false, awards: [], awardsUsed: pike ? [awardNamed(t, "PikeMedalOfValor")] : [], spends: [], allies: [],
+            label: act ? act.name : "Assist", banked: 0, lost: 0 };
+        });
+      });
+    });
+  }
+
   function runRoll(cid, cmd) {
+    if (cmd && cmd.mode === "assist") return runAssist(cid, cmd);
     var t = charFor(cid, cmd), p = t.p;
     var attr = String(cmd.attr || ""), dept = String(cmd.dept || "");
     if (R.ATTRIBUTES.indexOf(attr) < 0 || R.DEPARTMENTS.indexOf(dept) < 0) throw new Error("Pick an attribute and a department.");
@@ -2693,6 +2925,32 @@ input.join { font-family: monospace; font-size: 11px; color: var(--cyan); }
       attack = { actionId: act.id, targetId: tgt.id, targetName: tgt.name, kind: wpn.injury === "both" ? (atk.injury === "deadly" ? "deadly" : "stun") : wpn.injury,
         weapon: { name: wpn.name, severity: num(wpn.severity, 2), injury: wpn.injury, qualities: wpn.qualities || [] }, extraSeverity: 0, applied: false };
     }
+    // A ship weapons attack (Remote 0.9.4): the active ship fires one of its weapons at a ship players can see. Cumbersome
+    // is +1 Difficulty and can't fire a salvo; a torpedo adds 1 Threat, a salvo 3 (p.227-229); an evading ship's attacks
+    // are +1 Difficulty and attacks on a ship flying an Attack Pattern -1, as in the window (p.302).
+    var shipAtk = null, atkMods = [], cumbersome = false, torpThreat = 0;
+    if (act && act.effect === "shipAttack") {
+      var me = A.activeShip(), sa = cmd.atk || {}, stg = A.tok(String(sa.target || ""));
+      if (!me || !me.isShip || me.p.CrewQuality) throw new Error("There's no active ship to fire from. Ask the GM which ship is active.");
+      if (!stg || !stg.isSTA || !stg.isShip || stg.pv !== true || stg.id === me.id) throw new Error("Pick a target ship you can see.");
+      var swl = (me.p.ShipWeapons || []).filter(function (w) { return !act.weaponKind || w.kind === act.weaponKind; });
+      var sw = swl.filter(function (w) { return w.name === String(sa.weapon || ""); })[0];
+      if (!sw) throw new Error("Pick one of " + me.name + "'s " + (act.weaponKind === "torpedo" ? "torpedo launchers" : "energy weapons") + ".");
+      var prof = R.weaponProfile(me.p, sw), wq = prof.qualities;
+      cumbersome = R.hasQuality(wq, "Cumbersome");
+      var salvo = !!sa.salvo && sw.kind === "torpedo" && !cumbersome;
+      if (sw.kind === "torpedo") torpThreat = salvo ? 3 : 1;
+      if (A.hasEffect(me, "evasive")) atkMods.push({ value: 1, reason: "Evasive Action (" + me.name + ")" });
+      var apat = (stg.p.Effects || []).filter(function (e) { return e.key === "attackPattern"; })[0];
+      if (apat && !apat.attackRun) atkMods.push({ value: -1, reason: "Attack Pattern (" + stg.name + ")" });
+      var aqs = A.shipAttackQualities({ salvo: salvo, aos: sa.aos }, { raw: sw, prof: prof });
+      var tsys = String(sa.system || "");
+      shipAtk = { actionId: act.id, shipId: me.id, shipName: me.name, targetId: stg.id, targetName: stg.name, weapon: sw, weaponName: prof.name, kind: sw.kind,
+        damage: prof.damage, salvo: salvo, aos: aqs.choose ? aqs.pick : "", spread: aqs.spread, area: aqs.area,
+        intense: R.hasQuality(wq, "Intense"), depleting: R.hasQuality(wq, "Depleting"),
+        system: A.hasEffect(me, "targetingSolution") && R.SYSTEMS.indexOf(tsys) >= 0 ? tsys : "", weakPierce: !!sa.weakPierce,
+        extraDamage: 0, devastating: 0, applied: false };
+    }
     // Toward an extended task (Remote 0.9.0): the player page picks one from the snapshot.
     var xid = String(cmd.extendedId || ""), xt = xid ? findExtended(xid) : null;
     if (xid && (!xt || xt.done || xt.kind === "consequence")) throw new Error("That extended task is finished or gone. Pick another, or none.");
@@ -2715,7 +2973,7 @@ input.join { font-family: monospace; font-size: 11px; color: var(--cyan); }
       var opp = cmd.useOpposed !== false && A.opposedFor(S.lib.Opposed, t.id) ? S.lib.Opposed : null;
       var base = opp ? R.clamp(num(opp.value, 0), 0, 9) : R.clamp(num(cmd.difficulty, 1), 0, 5);
       var dif = Ops.taskDifficulty({ base: base, baseLabel: opp ? "Opposed " + base + " (" + (opp.fromName || "?") + ")" : "", persistent: S.lib.DiffPersistent, oneTime: S.lib.DiffOneTime,
-        useMods: cmd.useMods !== false, fatigued: fatigued, surgeons: surgeons });
+        useMods: cmd.useMods !== false, fatigued: fatigued, surgeons: surgeons, cumbersome: cumbersome, extra: atkMods });
       // Assists other players banked for this character (from their windows) join the roll.
       var assists = ((S.lib.Assists || {})[t.id] || []).map(function (a) { return { id: a.id, name: a.fromName || "Assist", tn: num(a.tn, 0), critMax: num(a.critMax, 1), dice: (a.dice || []).map(function (d) { return num(d, 20); }) }; });
       if (surgeons && !dif.surgeonsApplied) throw new Error("The Surgeons\u2019 Decoration can't lower a Difficulty of " + dif.total + " (minimum 1).");
@@ -2725,7 +2983,7 @@ input.join { font-family: monospace; font-size: 11px; color: var(--cyan); }
       // Pay for the bought dice before rolling, as a change to the pools (see the STA 2E add-on's api/poolAdd).
       // Choosing Deadly on a weapon that can do either adds 1 Threat, as in the window (p.292).
       var deadlyThreat = attack && attack.weapon.injury === "both" && attack.kind === "deadly" ? 1 : 0;
-      var pay = cost || deadlyThreat ? A.addPools(payThreat ? 0 : -cost, (payThreat ? cost : 0) + deadlyThreat, true) : Promise.resolve();
+      var pay = cost || deadlyThreat || torpThreat ? A.addPools(payThreat ? 0 : -cost, (payThreat ? cost : 0) + deadlyThreat + torpThreat, true) : Promise.resolve();
       return pay.then(function () { return A.rollDice(rollN + shipRolls); }).then(function (vals) {
         vals = (vals || []).map(function (v) { return num(v, 20); });
         var dice = vals.slice(0, rollN);
@@ -2740,7 +2998,7 @@ input.join { font-family: monospace; font-size: 11px; color: var(--cyan); }
           shipId: sh ? sh.ship.id : "", shipDept: sh ? sh.dept : "",
           assistSpecs: assists, opposed: opp ? { value: num(opp.value, 0), fromName: opp.fromName || "", fromId: opp.fromId || "" } : null,
           extendedId: xt ? xt.id : "", xName: xt ? xt.name : "", xTrack: xt ? num(xt.track, 1) : 0, extraProgress: 0, attack: attack,
-          xKind: xt && xt.kind === "challenge" ? "challenge" : "task", keyTask: keyTask, faster: 0, cut: 0,
+          xKind: xt && xt.kind === "challenge" ? "challenge" : "task", keyTask: keyTask, faster: 0, cut: 0, shipAttack: shipAtk, torpThreat: torpThreat,
           comps: [], sac: false, spentLog: [], rollLeft: 0, bonusLeft: 0, stressBy: {}
         };
         evalOpen(res);
@@ -2801,6 +3059,22 @@ input.join { font-family: monospace; font-size: 11px; color: var(--cyan); }
 
     if (act === "finish") return finishOpen(cid, "");
 
+    // A ship attack's damage: the same hit as the STA 2E window (pp.305-311). Every open complication lowers the damage by
+    // 1 here, the window's default (p.307).
+    if (act === "attack" && res.shipAttack) {
+      var sat = res.shipAttack, stgt = A.tok(sat.targetId), sme = A.tok(sat.shipId);
+      if (sat.applied) throw new Error("The damage has already been applied.");
+      if (!res.success) throw new Error("The attack missed.");
+      if (!stgt) throw new Error(sat.targetName + " isn't on a map any more.");
+      if (!sme) throw new Error(sat.shipName + " isn't on a map any more.");
+      sat.applied = true;   // before the save: a second press while it runs does nothing
+      return A.applyShipHit(sme, stgt, sat.weapon, { extraDamage: sat.extraDamage, devastating: sat.devastating, salvo: sat.salvo, aos: sat.aos,
+        weakPierce: sat.weakPierce, system: sat.system, comps: res.comps.filter(function (c) { return c === "open"; }).length }).then(function (hit) {
+        sat.result = { damage: hit.damage, system: hit.system };
+        logLine(connName(cid) + ": " + sat.shipName + " fires on " + stgt.name + " (" + hit.damage + " damage)");
+        return done(null);
+      }, function (e) { sat.applied = false; throw e; });
+    }
     // Apply the attack's Injury to its target: the same hit as the STA 2E window, waiting for the target's choice (p.292).
     if (act === "attack") {
       var at = res.attack, target = at && A.tok(at.targetId);
@@ -2901,6 +3175,8 @@ input.join { font-family: monospace; font-size: 11px; color: var(--cyan); }
       if (sp.timed && !canGoFaster(res)) throw new Error("This task can't take less time.");
       if (sp.attack && (!res.attack || res.attack.applied)) throw new Error("+1 Severity is for an attack whose Injury hasn't been applied.");
       if (sp.attack && num(res.attack.extraSeverity, 0) >= sp.max) throw new Error("Severity can go up by at most 2.");
+      if (sp.shipAttack && !shipSpendOK(res, sp)) throw new Error(!res.shipAttack || res.shipAttack.applied ? sp.label + " is for a ship attack whose damage hasn't been applied." :
+        sp.key === "devastating" ? "Devastating Attack can be bought once, unless the weapon has Spread." : "That's for a weapon with Area.");
       sp = Object.assign({}, sp, { cost: spendCost(res, sp) });
       if (sp.key === "faster") sp.label = "Faster: \u22121 " + timedState(res).interval;
       var target = null;
@@ -2924,6 +3200,8 @@ input.join { font-family: monospace; font-size: 11px; color: var(--cyan); }
         if (sp.key === "progress") res.extraProgress = num(res.extraProgress, 0) + 1;
         if (sp.key === "faster") res.faster = num(res.faster, 0) + 1;
         if (sp.key === "severity") res.attack.extraSeverity = num(res.attack.extraSeverity, 0) + 1;
+        if (sp.key === "damage") res.shipAttack.extraDamage = num(res.shipAttack.extraDamage, 0) + 1;
+        if (sp.key === "devastating") res.shipAttack.devastating = num(res.shipAttack.devastating, 0) + 1;
         if (target) {
           if (!res.stressBy) res.stressBy = {};
           res.stressBy[target.id] = stressGiven(res, target.id) + 1;
