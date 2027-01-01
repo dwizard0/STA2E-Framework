@@ -70,7 +70,7 @@
     var r = S.roll;
     r.attr = ""; r.dept = ""; r.focus = ""; r.buy = 0; r.perfect = false; r.label = "";
     r.compRange = 1; r.bonusDice = 0; r.bonusMomentum = 0; r.shipDept = ""; r.extendedId = ""; r.keyTask = -1;
-    r.actionId = ""; r.attack = null; r.shipAttack = null;
+    r.actionId = ""; r.attack = null; r.shipAttack = null; r.assist = null;
   }
 
   var pollTimer = null;
@@ -375,8 +375,65 @@
     return box;
   }
 
+  // An assist (Remote 0.9.4, p.256): 1d20 with your attribute and department, banked for the next task of the one you help.
+  function assistCard(c) {
+    var r = S.roll, snap = S.snap, as = r.assist;
+    var card = h("section", { class: "card", id: "rollcard" }, h("h3", null, "Assist"));
+    card.appendChild(h("div", { class: "actionnote" }, h("b", null, r.actionName || "Assist"),
+      h("span", { class: "sub" }, " \u00b7 your dice are banked and join their next task" + (r.actionNote ? "; " + r.actionNote : "")),
+      h("button", { class: "x", title: "Clear", onclick: function () { resetRoll(); r.actionName = ""; r.actionNote = ""; S.rollAwards = {}; render(); } }, "\u2715")));
+    card.appendChild(tileGrid(snap.attributes, c.attrs, r.attr, function (n) { r.attr = n; render(); }, "attrs"));
+    card.appendChild(tileGrid(snap.departments, c.depts, r.dept, function (n) { r.dept = n; render(); }, "depts"));
+    var focusSel = h("select", null, [h("option", { value: "" }, "No focus")].concat((c.focuses || []).map(function (f) {
+      var o = h("option", { value: f }, f); if (f === r.focus) o.selected = true; return o;
+    })));
+    focusSel.addEventListener("change", function () { r.focus = focusSel.value; render(); });
+    card.appendChild(h("label", { class: "field" }, "Focus", focusSel));
+    var others = (snap.assistTargets || []).filter(function (x) { return x.id !== c.id; });
+    for (var i = 0; i < as.max; i++) (function (i) {
+      if (as.targets[i] && !others.some(function (x) { return x.id === as.targets[i]; })) as.targets[i] = "";
+      var sel = h("select", null, [h("option", { value: "" }, i ? "\u2014 a second character (optional) \u2014" : "\u2014 who you're assisting \u2014")].concat(others.map(function (x) {
+        var o = h("option", { value: x.id }, x.name + (x.ship ? " (ship)" : "")); if (x.id === as.targets[i]) o.selected = true; return o;
+      })));
+      sel.addEventListener("change", function () { as.targets[i] = sel.value; render(); });
+      card.appendChild(h("label", { class: "field" }, i ? "Also assisting" : "Assisting", sel));
+    })(i);
+    var pool = (snap.pools || {}).momentum || 0;
+    if (snap.settings && snap.settings.assistBuyDice) {
+      card.appendChild(h("div", { class: "lbl" }, "Buy dice (the GM allows it for assists)"));
+      card.appendChild(h("div", { class: "seg" }, [0, 1, 2].map(function (n) {
+        return h("button", { class: "segbtn" + (as.buy === n ? " on" : ""), onclick: function () { as.buy = n; render(); } }, n ? "+" + n + "d20" : "none");
+      })));
+      if (as.buy) {
+        var cost = COST[as.buy];
+        if (r.pay === "momentum" && cost > pool) r.pay = "threat";
+        card.appendChild(h("div", { class: "seg small" },
+          h("button", { class: "segbtn" + (r.pay === "momentum" ? " on" : ""), disabled: cost > pool ? true : null, onclick: function () { r.pay = "momentum"; render(); } }, "Pay " + cost + " Momentum"),
+          h("button", { class: "segbtn" + (r.pay === "threat" ? " on" : ""), onclick: function () { r.pay = "threat"; render(); } }, "Give GM " + cost + " Threat")));
+      }
+    } else as.buy = 0;
+    var pike = as.direct && (c.awards || []).some(function (a) { return a.key === "PikeMedalOfValor" && a.left > 0; });
+    if (pike) card.appendChild(h("label", { class: "check" },
+      h("input", { type: "checkbox", checked: !!S.rollAwards.PikeMedalOfValor, onchange: function (e) { S.rollAwards.PikeMedalOfValor = e.target.checked; render(); } }),
+      "Christopher Pike Medal of Valor (once per mission): your Direct die counts as a 1"));
+    if (openRoll()) {
+      card.appendChild(h("div", { class: "banner info" }, "Finish the roll above first: spend or save its Momentum, then press Done."));
+      return card;
+    }
+    var ready = r.attr && r.dept && as.targets[0];
+    var busy = pendingCount("roll") > 0;
+    card.appendChild(h("button", { class: "btn primary big", disabled: !ready || busy || !S.gmOnline ? true : null, onclick: function () {
+      send({ type: "roll", mode: "assist", tokenId: c.id, attr: r.attr, dept: r.dept, focus: r.focus, actionId: r.actionId || "", assistFor: as.targets.filter(Boolean),
+        buy: as.buy, pay: r.pay, awards: pike && S.rollAwards.PikeMedalOfValor ? ["PikeMedalOfValor"] : [] });
+      r.assist = null; r.actionId = ""; r.actionName = ""; r.actionNote = ""; S.rollAwards = {};
+    } }, busy ? "Rolling\u2026 waiting for the GM's MapTool" : !S.gmOnline ? "The GM's MapTool isn't connected" :
+      ready ? "Roll " + (1 + as.buy) + "d20 to assist \u00b7 TN " + (c.attrs[r.attr] + c.depts[r.dept]) : !as.targets[0] ? "Pick who you're assisting" : "Pick an attribute and a department"));
+    return card;
+  }
+
   function rollCard(c) {
     var r = S.roll, snap = S.snap;
+    if (r.assist) return assistCard(c);
     var card = h("section", { class: "card", id: "rollcard" }, h("h3", null, "Roll a task"));
     if (r.actionName) card.appendChild(h("div", { class: "actionnote" }, h("b", null, r.actionName),
       r.actionNote ? h("span", { class: "sub" }, " \u00b7 " + r.actionNote) : null,
@@ -589,7 +646,7 @@
       h("div", { class: "grow" }, h("b", null, x.name + ": " + x.attr + " + " + x.dept),
         h("div", { class: "sub" }, "TN " + x.tn + " \u00b7 crit 1\u2013" + x.critMax + (x.focus ? " (" + x.focus + ")" : "") + " \u00b7 " +
           x.diffParts.concat(x.compRange > 1 ? ["complications " + (21 - x.compRange) + "\u201320"] : [], x.bonusDice ? [x.bonusDice + " bonus d20"] : []).join(", "))),
-      h("span", { class: "verdict " + (x.success ? "ok" : "bad") }, x.sac ? "SUCCESS AT COST" : x.success ? "SUCCESS" : "FAILURE"),
+      h("span", { class: "verdict " + (x.success ? "ok" : "bad") }, x.assist ? "BANKED" : x.sac ? "SUCCESS AT COST" : x.success ? "SUCCESS" : "FAILURE"),
       live ? null : h("button", { class: "x", title: "Close", onclick: function () { S.lastRoll = null; render(); } }, "\u2715")));
 
     if (canPick) card.appendChild(h("div", { class: "sub" }, "Tap your dice to pick them for a re-roll."));
@@ -597,6 +654,9 @@
       return dieEl(d, S.pick[i] ? " pick" : "", canPick ? function () { S.pick[i] = !S.pick[i]; render(); } : null);
     })));
     if (x.assistsUsed && x.assistsUsed.length) card.appendChild(h("div", { class: "sub" }, "Assisted by " + x.assistsUsed.join(", ")));
+    if (x.assist) card.appendChild(h("div", null, x.assist.successes + " success" + (x.assist.successes === 1 ? "" : "es") + " banked to help " + x.assist.helped.join(" and ") +
+      (x.assist.complications ? "; " + x.assist.complications + " complication" + (x.assist.complications > 1 ? "s" : "") + " on their task" : "") +
+      ". They count if " + (x.assist.helped.length > 1 ? "each" : "they") + " scores at least one success."));
     if (x.ship) card.appendChild(h("div", { class: "shiproll" },
       h("span", { class: "sub" }, x.ship.name + (x.ship.rerouted ? " (Reserve Power)" : "") + (x.ship.counted ? "" : ": doesn't count, the leader scored no successes")),
       h("div", { class: "dice" }, x.ship.dice.map(function (d) { return dieEl(d, " ship"); }))));
@@ -849,7 +909,9 @@
     else if (a.effect === "regenShields" && ship && ship.shields <= 0) { r.difficulty = 3; notes.push("+1 Difficulty: shields are at 0"); }
     else if (a.effect === "shipAttack") r.difficulty = a.weaponKind === "torpedo" ? 3 : 2;
     else if (a.diffNote) notes.push("Difficulty " + a.diffNote);
-    if (a.diff === null || a.diff === undefined) notes.push("the GM sets the Difficulty");
+    var rollAssist = a.mode === "assist" && S.snap && S.snap.assistTargets;
+    if (rollAssist) { if (a.cost && a.cost.momentum) notes.push("costs " + a.cost.momentum + " Momentum"); }
+    else if (a.diff === null || a.diff === undefined) notes.push("the GM sets the Difficulty");
     if (a.ship && ship) { r.ship = true; r.shipSystem = a.ship.system; r.shipDept = a.ship.dept || a.dept || ""; }
     else r.ship = false;
     if (!a.attr) notes.push("pick the attribute");
@@ -862,6 +924,8 @@
     if (a.effect === "personalAttack" && S.snap && S.snap.targets) { r.actionId = a.id; r.attack = { target: "", weapon: "", injury: "stun" }; }
     // A weapons attack picks a target ship and one of the active ship's weapons; the damage is applied from the result (Remote 0.9.4).
     if (shipFire) { r.actionId = a.id; r.shipAttack = { kind: a.weaponKind || "", target: "", weapon: "", salvo: false, aos: "spread", system: "", weakPierce: false }; }
+    // An assist is rolled from the phone and banked for the one helped (Remote 0.9.4).
+    if (rollAssist) { r.actionId = a.id; r.assist = { max: Math.max(1, a.maxTargets || 1), targets: [], direct: a.name === "Direct", buy: 0 }; }
     S.view = "sheet";
     render();
     var el = document.getElementById("rollcard");
@@ -898,7 +962,7 @@
       actionMeta(a) ? h("div", { class: "sub" }, actionMeta(a)) : null,
       h("div", { class: "desc" }, a.desc));
     var row = h("div", { class: "btnrow" });
-    if (a.roll && (!a.mode || a.mode === "task")) {
+    if (a.roll && (!a.mode || a.mode === "task" || (a.mode === "assist" && S.snap && S.snap.assistTargets))) {
       row.appendChild(h("button", { class: "btn primary small", onclick: function () { startAction(a); } }, "Roll"));
     } else if (a.roll) {
       row.appendChild(h("span", { class: "sub grow" }, (a.mode === "assist" ? "Assists" : "Opposed rolls") + " are rolled in MapTool for now."));

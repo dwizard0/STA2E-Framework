@@ -2,7 +2,7 @@
 
 ## Core 1.12.0 / Remote 0.9.3
 
-Challenges and time pressure.
+Challenges and time pressure, and ship attacks and assists from the phone.
 
 ### Challenges (Core Rulebook p.268)
 - **Extended tab → Create:** a new kind, **Challenge (key tasks)**. List its key tasks, one per line, and give it a Difficulty.
@@ -18,7 +18,12 @@ Challenges and time pressure.
 
 ### Remote add-on (0.9.3) and player page
 - Players can roll toward a challenge from the phone and pick its key task. The roll card and result show the time a task takes and what's left, with **Faster** on a success and **Cut losses** on a failure. Done records the key task and the time, as in the window.
+- **Ship weapons attacks:** Fire: Energy Weapon and Fire: Torpedo on the Actions tab pick a target ship players can see and one of the active ship's weapons, with a salvo, Area or Spread, a Targeting Solution's system and a found weakness's Piercing where they apply. The Difficulty counts Cumbersome and the ships' Evasive Action and Attack Pattern; a torpedo adds 1 Threat and a salvo 3. On a hit, +1 Damage, Devastating Attack (Repeatable with Spread) and the extra Area target can be bought, and **Apply damage** works out the damage as the window does: shields, breaches, Shaken and the effects the attack uses up.
+- **Assists:** the assist actions (Assist, Assist (Command), Direct, Assist Helm) are rolled from the phone. The assistant rolls 1d20, or buys more when the GM's setting allows it, and the dice are banked for the next task of the character or ship they help, as from the window. Direct costs 1 Momentum, and the Christopher Pike Medal of Valor makes its die a 1.
 - Works with STA 2E 1.10.0 or newer, as before. An older remote add-on lists a challenge as an ordinary extended task, so update both together.
+
+### Shared code
+- The ship hit (damage, shields, breaches, Shaken, the effects an attack uses up) moved into the code the window and the remote add-on share, so a weapons attack from the phone is worked out exactly as one from the window.
 
 ## Core 1.11.0 / Remote 0.9.2
 

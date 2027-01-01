@@ -14,6 +14,8 @@ Needs the **Star Trek Adventures 2E** add-on (net.wizardsgate.sta2e) in the same
 - Players see their characters' awards and can use them, and answer a hit (avoid or accept) themselves. This needs relay version 3.
 - The **Actions** tab lists the bridge and personal actions. Actions without a roll work on the active ship (Evasive Action, Attack Pattern, Reroute Power, shields and weapons, and so on). Rolled actions open the Roll card.
 - **Melee and Ranged Attacks** from the Actions tab pick a target the players can see and a weapon; **Apply Injury** on the result hits the target, who then chooses whether to avoid it.
-- Players can roll toward an **extended task**: Done marks its track. An **opposed Difficulty** set against their character, and **assists** banked for it from other windows, are used like in the STA 2E window.
+- **Fire: Energy Weapon** and **Fire: Torpedo** pick a target ship the players can see and one of the active ship's weapons (with a salvo, Area or Spread, a Targeting Solution's system, or a found weakness as Piercing). **Apply damage** on the result works the damage out as the STA 2E window does.
+- **Assists** (Assist, Assist (Command), Direct, Assist Helm) are rolled from the page: the die is banked for the next task of the character or ship they help.
+- Players can roll toward an **extended task** or a **challenge**: Done marks its track, or the key task they completed, and under a time limit the time it took. An **opposed Difficulty** set against their character, and **assists** banked for it from other windows, are used like in the STA 2E window.
 - **List this game in the lobby** (on the server card) lets players pick their connection at the relay's address, with its PIN or by asking you. It's off until you tick it. **Players can ask to join** turns join requests off. Both need relay version 4.
 - Needs the STA 2E add-on 1.10.0 or newer; the window warns if it's older.

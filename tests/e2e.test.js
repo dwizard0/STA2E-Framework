@@ -1405,6 +1405,29 @@ const VERSION = JSON.parse(fs.readFileSync(path.join(ROOT, "src/STA2e/library.js
       "a torpedo salvo adds 3 Threat; fired as Area it offers the extra target, and Devastating Attack costs 2 (Threat " + M.lib.Threat + ")");
     await A.remoteRunners.rollAction("c1", { rollId: tr.rollId, action: "finish" });
     Object.assign(M.tokens.ship2.props, { Effects: "[]", Breaches: "{}" }); delete M.tokens.ship2.props.Shields; M.lib.Threat = 6; await A.loadAll();
+    // 0.9.4: assists from the phone
+    M.lib.Assists = {}; M.lib.Momentum = 3; M.lib.Settings = {}; await A.loadAll();
+    const atg = A.remoteSnapshot("c1").assistTargets;
+    ok(atg.some(x => x.id === "pc2") && atg.some(x => x.id === "ship1" && x.ship) && !atg.some(x => x.id === "npc1"), "the snapshot lists who can be assisted: characters and ships players can see, not the GM's NPCs");
+    window.MockDice = [1];
+    const asv = await A.remoteRunners.roll("c1", { mode: "assist", tokenId: "pc1", attr: "Control", dept: "Engineering", assistFor: ["pc2"], actionId: "any_assist" });
+    const bk = ((M.lib.Assists || {}).pc2 || [])[0];
+    ok(asv.assist && asv.assist.successes === 2 && !asv.open && bk && bk.fromId === "pc1" && bk.dice.join() === "1" && bk.tn === 14 && /banked to help Dr\. Yilil/.test(M.log[M.log.length - 1].html),
+      "an assist from the phone rolls 1d20 and banks it for Dr. Yilil's next task");
+    es = ""; try { await A.remoteRunners.roll("c1", { mode: "assist", tokenId: "pc1", attr: "Control", dept: "Engineering", assistFor: ["pc2"], buy: 1 }); } catch (e) { es = e.message; }
+    ok(/Assistants roll 1d20/.test(es), "buying dice for an assist needs the GM's setting");
+    es = ""; try { await A.remoteRunners.roll("c1", { mode: "assist", tokenId: "pc1", attr: "Control", dept: "Engineering", assistFor: ["pc2", "ship1"], actionId: "any_assist" }); } catch (e) { es = e.message; }
+    ok(/one character/.test(es), "Assist helps one character");
+    window.MockDice = [5, 6];
+    await A.remoteRunners.roll("c1", { mode: "assist", tokenId: "pc1", attr: "Control", dept: "Command", assistFor: ["pc2", "ship1"], actionId: "cmd_assist" });
+    ok(M.lib.Assists.pc2.length === 2 && (M.lib.Assists.ship1 || []).length === 1, "Assist (Command) can help two");
+    window.MockDice = [5];
+    await A.remoteRunners.roll("c1", { mode: "assist", tokenId: "pc1", attr: "Control", dept: "Command", assistFor: ["pc2"], actionId: "cmd_direct" });
+    ok(M.lib.Momentum === 2 && M.lib.Assists.pc2.length === 3, "Direct costs 1 Momentum (pool " + M.lib.Momentum + ")");
+    M.lib.Settings = { assistBuyDice: true }; M.lib.Momentum = 3; await A.loadAll(); window.MockDice = [7, 8];
+    const ab2 = await A.remoteRunners.roll("c1", { mode: "assist", tokenId: "pc1", attr: "Control", dept: "Engineering", assistFor: ["pc2"], buy: 1 });
+    ok(ab2.dice.length === 2 && M.lib.Momentum === 2, "with the GM's setting, an assistant can buy a die");
+    M.lib.Assists = {}; M.lib.Settings = {}; await A.loadAll();
     // 0.8.2: awards that always apply (Exploration Guide p.17) have nothing to use
     M.tokens.pc1.props.Awards = JSON.stringify([held("RigelCup")]); await A.loadAll();
     const rc = A.remoteSnapshot("c1").characters[0].awards[0];
@@ -1624,6 +1647,20 @@ const VERSION = JSON.parse(fs.readFileSync(path.join(ROOT, "src/STA2e/library.js
         "Apply damage from the phone hits the target");
       await p3.click("button.btn.go.big");
       await gm(async () => { const M = MockBackend; Object.assign(M.tokens.ship2.props, { Effects: "[]", Breaches: "{}" }); delete M.tokens.ship2.props.Shields; await App.loadAll(); });
+      // 0.9.4: an assist from the phone
+      await gm(async () => { MockBackend.lib.Assists = {}; await App.loadAll(); App.X.lastSnapAt = 0; });
+      await waitFor(() => p3.evaluate(() => !!(window.STAPlayer.S.snap && window.STAPlayer.S.snap.assistTargets)));
+      await p3.click("nav button:has-text('Actions')");
+      await p3.click("nav.tabs.wrap button:has-text('Any Station')");
+      await p3.click("section.card.action:has(b:text-is('Assist')) button:has-text('Roll')");
+      await p3.click(".grid.attrs .tile:has-text('Control')");
+      await p3.click(".grid.depts .tile:has-text('Engineering')");
+      await p3.selectOption("label.field:has-text('Assisting') select", "pc2");
+      await gm(() => { window.MockDice = [3]; });
+      await p3.click("button.btn.primary.big");
+      okp(await waitFor(async () => /BANKED/.test(await text()) && /banked to help Dr\. Yilil/.test(await text())), "an assist from the phone: the result says it's banked for Dr. Yilil");
+      okp(await gm(() => ((MockBackend.lib.Assists || {}).pc2 || []).length === 1), "...and the die waits for Dr. Yilil's next task");
+      await gm(async () => { MockBackend.lib.Assists = {}; await App.loadAll(); });
       await p3.close();
       await gm(() => { const M = MockBackend; M.tokens.pc1.props.Awards = "[]"; M.tokens.pc1.props.AwardUses = "{}"; M.tokens.pc1.props.Injuries = "[]"; M.lib.Hits = {};
         const chk = document.querySelector("input[type=checkbox]"); if (chk && chk.checked) chk.click(); });

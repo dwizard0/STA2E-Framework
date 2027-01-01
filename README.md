@@ -36,7 +36,7 @@ Built for MapTool 1.13 or newer. It's played in the author's sessions on current
 
 <img src="docs/images/player-page.png" alt="The player page on a phone" width="260" align="right">
 
-`STA2e-Remote.mtlib` lets players roll, use awards, answer hits, track Stress and Determination, and chat as their characters from a web page on any phone or computer. The GM's MapTool runs every command through the STA 2E add-on, so rolls land in MapTool chat as usual.
+`STA2e-Remote.mtlib` lets players roll, assist, fire the ship's weapons, use their bridge actions and awards, work on extended tasks and challenges, answer hits, track Stress and Determination, and chat as their characters from a web page on any phone or computer. The GM's MapTool runs every command through the STA 2E add-on, so rolls land in MapTool chat as usual.
 
 It needs the relay (`api.php` and the player page), installed on a PHP web server: download `STA2e-Relay.zip` from the release, or see [src/STA2e-Relay](src/STA2e-Relay/README.md). Then follow the [remote add-on instructions](src/STA2e-Remote/README.md).
 

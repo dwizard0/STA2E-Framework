@@ -2476,6 +2476,11 @@ input.join { font-family: monospace; font-size: 11px; color: var(--cyan); }
         return { name: w.name, kind: w.kind, label: prof.name, damage: prof.damage, range: prof.range || "", qualities: prof.qualities.slice() };
       }) };
   }
+  // Who a remote player can assist (Remote 0.9.4): characters and ships players can see, except NPCs on the GM's side.
+  function assistTargetSnapshot() {
+    return S.order.map(A.tok).filter(function (t) { return t && t.isSTA && t.pv === true && (t.isShip || !A.paysAsNPC(t)); })
+      .map(function (t) { return { id: t.id, name: t.name, ship: !!t.isShip }; });
+  }
   // Ships players can see (api/ctx's pv flag), other than the active ship: targets for a weapons attack (Remote 0.9.4).
   function shipTargetSnapshot() {
     var me = A.activeShip();
@@ -2511,7 +2516,7 @@ input.join { font-family: monospace; font-size: 11px; color: var(--cyan); }
     return {
       connection: c ? c.name : "",
       pools: { momentum: S.lib.Momentum, threat: S.lib.Threat, momentumCap: R.MOMENTUM_CAP },
-      settings: { freeDiceCheap: !!(S.lib.Settings && S.lib.Settings.freeDiceCheap) },
+      settings: { freeDiceCheap: !!(S.lib.Settings && S.lib.Settings.freeDiceCheap), assistBuyDice: !!(S.lib.Settings && S.lib.Settings.assistBuyDice) },
       mods: { persistent: num(dp.value, 0), persistentReason: dp.reason || "", oneTime: num(dot.value, 0), oneTimeReason: dot.reason || "" },
       characters: assignedTokens(cid).map(charSnapshot),
       openRoll: X.open[cid] && X.open[cid].ev ? rollView(X.open[cid], false) : null,
@@ -2520,6 +2525,7 @@ input.join { font-family: monospace; font-size: 11px; color: var(--cyan); }
       opposed: opposedSnapshot(cid),
       targets: targetSnapshot(),
       shipTargets: shipTargetSnapshot(),
+      assistTargets: assistTargetSnapshot(),
       attributes: R.ATTRIBUTES, departments: R.DEPARTMENTS, systems: R.SYSTEMS
     };
   }
@@ -2804,7 +2810,79 @@ input.join { font-family: monospace; font-size: 11px; color: var(--cyan); }
     return A.card(res.name + (res.label ? ": " + res.label : ""), "remote roll", rows, "#f29c38");
   }
 
+  /* ---------------- assists (p.256) ----------------
+   * Remote 0.9.4: the assistant rolls 1d20 (more only when the GM allows buying dice for assists) with their attribute
+   * and department, and the dice are banked for the next task of the one they help, as from the STA 2E window. Direct
+   * costs 1 Momentum, and the Christopher Pike Medal of Valor makes its die a 1 (p.173). The roll finishes at once.
+   */
+  function runAssist(cid, cmd) {
+    var t = charFor(cid, cmd), p = t.p;
+    var attr = String(cmd.attr || ""), dept = String(cmd.dept || "");
+    if (R.ATTRIBUTES.indexOf(attr) < 0 || R.DEPARTMENTS.indexOf(dept) < 0) throw new Error("Pick an attribute and a department.");
+    var focus = String(cmd.focus || "");
+    if (focus && (p.Focuses || []).indexOf(focus) < 0) throw new Error("That focus isn't on the character sheet.");
+    var act = cmd.actionId ? actionById(String(cmd.actionId)) : null;
+    if (act && act.mode !== "assist") act = null;
+    var max = act && act.maxTargets ? num(act.maxTargets, 1) : 1;
+    var ids = (Array.isArray(cmd.assistFor) ? cmd.assistFor : [cmd.assistFor]).map(function (x) { return String(x || ""); })
+      .filter(function (id, i, a) { return id && a.indexOf(id) === i; });
+    if (!ids.length) throw new Error("Pick who you're assisting.");
+    if (ids.length > max) throw new Error("You can assist " + (max === 1 ? "one character" : "up to " + max + " characters") + " with this.");
+    var helped = ids.map(A.tok);
+    if (helped.some(function (x) { return !x || !x.isSTA || x.id === t.id || x.pv !== true; })) throw new Error("Pick someone you can see to assist.");
+    var allowBuy = !!(S.lib.Settings && S.lib.Settings.assistBuyDice);
+    var buy = allowBuy ? R.clamp(num(cmd.buy, 0), 0, 3) : 0;
+    if (!allowBuy && num(cmd.buy, 0) > 0) throw new Error("Assistants roll 1d20 (p.256). The GM can allow buying more in GM \u2192 Settings.");
+    var payThreat = cmd.pay === "threat";
+    var direct = !!act && act.name === "Direct";
+    var awardsAsked = (Array.isArray(cmd.awards) ? cmd.awards : []).map(String).filter(function (k, i, a) { return a.indexOf(k) === i; });
+    var offered = Ops.preRollAwards(p, S.lib.Mission, { mode: "assist", direct: direct }).map(function (x) { return x.key; });
+    awardsAsked.forEach(function (k) { if (offered.indexOf(k) < 0) throw new Error(awardNamed(t, k) + " can't be used on this roll (not held, or already used this mission)."); });
+    var pike = awardsAsked.indexOf("PikeMedalOfValor") >= 0;
+    var actMomentum = act && act.cost ? num(act.cost.momentum, 0) : 0;
+    var before = X.open[cid] ? finishOpen(cid, "started another roll") : Promise.resolve();
+    return before.then(function () { return A.refreshPools(); }).then(function () {
+      var cost = Ops.buyCost(buy, 0, S.lib.Settings);
+      var mom = (payThreat ? 0 : cost) + actMomentum, thr = payThreat ? cost : 0;
+      if (mom > S.lib.Momentum) throw new Error("Not enough Momentum in the pool (" + S.lib.Momentum + ") for " + (actMomentum ? act.name + " (" + actMomentum + ")" : "") +
+        (actMomentum && cost && !payThreat ? " and " : "") + (cost && !payThreat ? buy + " bought dice (" + cost + ")" : "") + ".");
+      var pay = mom || thr ? A.addPools(-mom, thr, true) : Promise.resolve();
+      var n = 1 + buy, rollN = pike ? n - 1 : n;
+      return pay.then(function () { return rollN > 0 ? A.rollDice(rollN) : []; }).then(function (vals) {
+        var dice = (vals || []).map(function (v) { return num(v, 20); });
+        if (pike) dice.unshift(1);
+        var tn = p[attr] + p[dept], critMax = R.critMaxFor(p[dept], !!focus), compRange = R.clamp(num(cmd.compRange, 1), 1, 5);
+        var ev = R.evaluateTask({ difficulty: 0, compRange: compRange, leader: { tn: tn, critMax: critMax, dice: dice } });
+        var bank = {};
+        helped.forEach(function (x) {
+          bank[x.id] = [{ id: A.uid(), fromId: t.id, fromName: t.name, attr: attr, dept: dept, focus: focus, tn: tn, critMax: critMax, dice: dice.slice(), at: Date.now() }];
+        });
+        var names = helped.map(function (x) { return x.name; }).join(" and ");
+        var rows = [esc(attr + " + " + dept) + " &middot; TN " + tn + " &middot; crit 1-" + critMax + (focus ? " (" + esc(focus) + ")" : ""),
+          A.diceHtml(ev.leaderDice, t.name) + (pike ? ' <font size="-1">(Christopher Pike Medal of Valor: one die set to 1)</font>' : ""),
+          "<b>" + ev.leaderSuccesses + " success" + (ev.leaderSuccesses === 1 ? "" : "es") + "</b> banked to help " + esc(names) +
+            (ev.complications ? ' &middot; <font color="#b3261e"><b>' + ev.complications + " complication" + (ev.complications > 1 ? "s" : "") + "</b></font> (on their task)" : "")];
+        var paid = [];
+        if (actMomentum) paid.push(act.name + " " + actMomentum + " Momentum");
+        if (cost) paid.push("bought " + buy + " d20 for " + cost + " " + (payThreat ? "Threat (added to the GM's pool)" : "Momentum"));
+        if (paid.length) rows.push('<font size="-1">' + esc(paid.join(" \u00b7 ")) + "</font>");
+        var jobs = [A.changeAssists(bank, null), A.chat(A.card(t.name + ": " + (act ? act.name : "Assist"), "remote roll", rows, "#b69ae0"))];
+        if (pike) jobs.push(useAward(t, "PikeMedalOfValor"));
+        return Promise.all(jobs).then(function () {
+          logLine(connName(cid) + ": " + t.name + " assists " + names + " (" + ev.leaderSuccesses + " banked)");
+          function dv(d) { return { value: d.value, successes: d.successes, comp: !!d.comp }; }
+          return { rollId: A.uid(), v: 1, open: false, assist: { helped: helped.map(function (x) { return x.name; }), successes: ev.leaderSuccesses, complications: ev.complications },
+            name: t.name, tokenId: t.id, attr: attr, dept: dept, focus: focus, tn: tn, critMax: critMax, difficulty: 0, diffParts: [], compRange: compRange, bonusDice: 0,
+            dice: ev.leaderDice.map(dv), successes: ev.leaderSuccesses, success: true, sac: false, momentum: 0, rollLeft: 0, bonusLeft: 0, pool: S.lib.Momentum,
+            comps: [], complications: 0, spentLog: [], canReroll: false, awards: [], awardsUsed: pike ? [awardNamed(t, "PikeMedalOfValor")] : [], spends: [], allies: [],
+            label: act ? act.name : "Assist", banked: 0, lost: 0 };
+        });
+      });
+    });
+  }
+
   function runRoll(cid, cmd) {
+    if (cmd && cmd.mode === "assist") return runAssist(cid, cmd);
     var t = charFor(cid, cmd), p = t.p;
     var attr = String(cmd.attr || ""), dept = String(cmd.dept || "");
     if (R.ATTRIBUTES.indexOf(attr) < 0 || R.DEPARTMENTS.indexOf(dept) < 0) throw new Error("Pick an attribute and a department.");
