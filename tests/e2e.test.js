@@ -1099,6 +1099,65 @@ const VERSION = JSON.parse(fs.readFileSync(path.join(ROOT, "src/STA2e/library.js
     inCard(turns(), /^Stop tracking$/).click(); await sleep(400);
     ok(M.lib.Turns.round === 0, "Stop tracking");
     M.tokens.ship1.props.Effects = "[]";
+
+    // ---- 22. Challenges and time pressure (pp.268-270) ----
+    await fresh(true);
+    const body = () => document.body.textContent;
+    S.tab = "extended"; S.xForm = null; A.render();
+    Object.assign(S.xForm, { kind: "challenge", name: "Restart the warp core", keys: "Open the casing\nRealign the coils\n\nRestart the core", difficulty: 1, timeLimit: 6, interval: "minute", perTask: 2 });
+    A.render(); btn(/^Create$/).click(); await until(() => M.lib.Extended.list.length === 1);
+    const ch = () => M.lib.Extended.list[0];
+    ok(ch().kind === "challenge" && ch().keyTasks.map(k => k.name).join("|") === "Open the casing|Realign the coils|Restart the core" && ch().timeLimit === 6 && ch().timeUsed === 0 && ch().interval === "minute",
+      "Create makes a challenge: one key task a line, blank lines skipped, and a time limit");
+    await sleep(100); A.render();
+    ok(/Challenge/.test(body()) && /0 of 6 minutes used, 6 left/.test(body()) && /3 of 3 key tasks left/.test(body()), "its card shows the key tasks and the time");
+    S.tab = "roll"; A.newRoll("pc1"); A.render();
+    ok([...document.querySelectorAll("option")].some(o => /^Restart the warp core \(3 key tasks left, Diff 1\)$/.test(o.textContent)), "the Roll tab offers the challenge");
+    A.startExtended(ch().id); Object.assign(S.r, { tokenId: "pc1", attr: "Control", dept: "Engineering" });
+    ok(S.r.keyTask === 0 && S.r.baseDiff === 1, "Roll toward this starts at the first key task, at the challenge's Difficulty");
+    M.lib.Momentum = 0; await A.refreshPools(); window.MockDice = [1, 2]; await A.doRoll(); A.render();
+    const res22 = S.r.result;
+    ok(res22.success && /Key task this roll completes/.test(body()) && !btn(/^Additional Progress/), "a success asks which key task it completes, and offers no Additional Progress");
+    ok(/this task takes 2 minutes/.test(body()), "...and says the task takes 2 minutes");
+    btn(/^Faster: -1 minute/).click(); await until(() => res22.extra.faster === 1);
+    ok(/this task takes 1 minute(?!s)/.test(body()) && btn(/^Faster: -1 minute/).disabled, "Faster (2 Momentum): 1 minute, and no less");
+    res22.keyTask = 1; A.render();
+    A.finishRoll(); await until(() => !S.r.result);
+    ok(ch().keyTasks[1].done && !ch().keyTasks[0].done && ch().timeUsed === 1 && !ch().done, "Done completes the key task picked and records 1 minute");
+    ok(/completes the key task <b>Realign the coils<\/b>/.test(M.log[M.log.length - 2].html + M.log[M.log.length - 1].html), "...and says so in chat");
+    // A failure: no key task, but the time passes, more for a complication; cutting losses takes 2 Threat.
+    A.startExtended(ch().id); Object.assign(S.r, { tokenId: "pc1", attr: "Control", dept: "Engineering" });
+    window.MockDice = [20, 19]; await A.doRoll(); A.render();
+    ok(!S.r.result.success && /this task takes 3 minutes/.test(body()), "a failure with a complication takes 3 minutes");
+    const th22 = M.lib.Threat;
+    btn(/^Cut losses \(\+2 Threat\)$/).click(); await until(() => S.r.result.extra.cut === 1);
+    ok(M.lib.Threat === th22 + 2 && /this task takes 2 minutes/.test(body()) && btn(/^Cut losses/).disabled, "Cut losses adds 2 Threat for 1 minute less, down to 1 plus the complication");
+    A.finishRoll(); await until(() => !S.r.result);
+    ok(ch().timeUsed === 3 && ch().keyTasks.filter(k => k.done).length === 1, "Done on the failure records the time only (3 minutes used)");
+    // The last two key tasks: the second runs past the limit.
+    for (const k of [0, 2]) {
+      A.startExtended(ch().id); Object.assign(S.r, { tokenId: "pc1", attr: "Control", dept: "Engineering" });
+      window.MockDice = [1, 2]; await A.doRoll(); S.r.result.keyTask = k; S.r.result.timeComps = 0; A.render();
+      A.finishRoll(); await until(() => !S.r.result);
+    }
+    ok(ch().done && ch().timeUsed === 7 && /Complete, but past the time limit/.test(M.log.map(l => l.html).join()), "the last key task completes the challenge; past the limit, chat says so");
+    // GM ticks: a key task by hand.
+    M.lib.Extended.list[0] = Object.assign(ch(), { done: false, keyTasks: [{ name: "A", done: true }, { name: "B", done: false }] }); await A.refreshPools();
+    S.tab = "extended"; A.render();
+    const kbox = [...document.querySelectorAll("label")].find(l => /^B$/.test(l.textContent.trim())).querySelector("input");
+    kbox.checked = true; kbox.dispatchEvent(new Event("change")); await until(() => ch().done);
+    ok(ch().keyTasks[1].done && ch().done, "the GM can tick a key task, which can complete the challenge");
+    // A timed extended task: progress and time together; an untimed failure changes nothing.
+    M.lib.Extended = { list: [{ id: "tx", kind: "task", name: "Seal the breach", track: 10, progress: 0, difficulty: 0, resistance: 0, breakthroughs: false, log: [], timeLimit: 4, timeUsed: 0, interval: "round", perTask: 2 },
+      { id: "ux", kind: "task", name: "Untimed", track: 10, progress: 0, difficulty: 3, resistance: 0, breakthroughs: false, log: [] }] }; await A.refreshPools();
+    A.startExtended("tx"); Object.assign(S.r, { tokenId: "pc1", attr: "Control", dept: "Engineering" }); window.MockDice = [1, 2]; await A.doRoll(); A.render();
+    ok(!!btn(/^Mark \d+ space/) && /this task takes 2 rounds/.test(body()), "a timed extended task shows Mark and the time together");
+    A.finishRoll(); await until(() => !S.r.result);
+    ok(M.lib.Extended.list[0].progress > 0 && M.lib.Extended.list[0].timeUsed === 2, "Done marks the progress and records 2 rounds");
+    A.startExtended("ux"); Object.assign(S.r, { tokenId: "pc1", attr: "Control", dept: "Engineering" }); window.MockDice = [20, 19]; await A.doRoll(); A.render();
+    const log22 = M.lib.Extended.list[1].log.length;
+    A.finishRoll(); await until(() => !S.r.result);
+    ok(M.lib.Extended.list[1].log.length === log22 && M.lib.Extended.list[1].progress === 0, "an untimed failure records nothing");
     await fresh(true);
     return out;
   }, VERSION);
@@ -1248,6 +1307,38 @@ const VERSION = JSON.parse(fs.readFileSync(path.join(ROOT, "src/STA2e/library.js
     ok(M.lib.Extended.list[0].progress === 5 && xf.extended.result && xf.extended.result.marked === 4, "Done marks 4 spaces (1 → 5)");
     err = ""; try { await A.remoteRunners.roll("c1", { tokenId: "pc1", attr: "Control", dept: "Engineering", difficulty: 2, extendedId: "rh" }); } catch (e) { err = e.message; }
     ok(/finished or gone/.test(err), "a hidden extended task can't be rolled toward");
+    // 0.9.3: challenges and time limits
+    M.lib.Extended = { list: [{ id: "rc", kind: "challenge", name: "Restart the core", track: 3, progress: 0, difficulty: 1, resistance: 0, breakthroughs: false, log: [],
+      keyTasks: [{ name: "Casing", done: false }, { name: "Coils", done: false }, { name: "Restart", done: false }], timeLimit: 6, timeUsed: 0, interval: "minute", perTask: 2 },
+      { id: "ut", kind: "task", name: "Untimed", track: 8, progress: 0, difficulty: 3, resistance: 0, breakthroughs: false, log: [] }] };
+    M.lib.Momentum = 0; M.lib.Threat = 6; await A.loadAll();
+    const cs = A.remoteSnapshot("c1").extended.filter(x => x.id === "rc")[0];
+    ok(cs && cs.kind === "challenge" && cs.keyTasks.length === 3 && cs.time && cs.time.left === 6 && cs.time.interval === "minute", "the snapshot gives a challenge's key tasks and its time");
+    window.MockDice = [1, 2];
+    const cr = await A.remoteRunners.roll("c1", { tokenId: "pc1", attr: "Control", dept: "Engineering", difficulty: 1, extendedId: "rc", keyTask: 1 });
+    ok(cr.extended.kind === "challenge" && cr.extended.keyTask === 1 && cr.extended.time.took === 2 && !cr.spends.some(s => s.key === "progress") && cr.spends.some(s => s.key === "faster" && /minute/.test(s.label)),
+      "a roll toward it: key task 1, 2 minutes, and Faster instead of Additional Progress");
+    const cfst = await A.remoteRunners.rollAction("c1", { rollId: cr.rollId, action: "spend", key: "faster" });
+    ok(cfst.extended.time.took === 1 && !cfst.spends.some(s => s.key === "faster"), "Faster: 1 minute, and no further");
+    const ck = await A.remoteRunners.rollAction("c1", { rollId: cr.rollId, action: "keyTask", value: 2 });
+    ok(ck.extended.keyTask === 2, "the player can change which key task the success completes");
+    const cf = await A.remoteRunners.rollAction("c1", { rollId: cr.rollId, action: "finish" });
+    const rcx = () => M.lib.Extended.list[0];
+    ok(rcx().keyTasks[2].done && rcx().timeUsed === 1 && cf.extended.result.keyTask === "Restart" && cf.extended.result.took === 1, "Done completes that key task and records 1 minute");
+    window.MockDice = [20, 19];
+    const cfl = await A.remoteRunners.roll("c1", { tokenId: "pc1", attr: "Control", dept: "Engineering", difficulty: 1, extendedId: "rc" });
+    ok(!cfl.success && cfl.extended.time.took === 3 && cfl.extended.time.canCut, "a failure with a complication takes 3 minutes and can cut its losses");
+    const ccut = await A.remoteRunners.rollAction("c1", { rollId: cfl.rollId, action: "cutLosses" });
+    ok(M.lib.Threat === 8 && ccut.extended.time.took === 2 && !ccut.extended.time.canCut, "Cut losses: +2 Threat, 1 minute less, and no further");
+    err = ""; try { await A.remoteRunners.rollAction("c1", { rollId: cfl.rollId, action: "cutLosses" }); } catch (e) { err = e.message; }
+    ok(/can't take less time/.test(err) && M.lib.Threat === 8, "...a second press is refused");
+    await A.remoteRunners.rollAction("c1", { rollId: cfl.rollId, action: "finish" });
+    ok(rcx().timeUsed === 3 && rcx().keyTasks.filter(k => k.done).length === 1, "Done on the failure records only the time");
+    window.MockDice = [20, 19];
+    const ufl = await A.remoteRunners.roll("c1", { tokenId: "pc1", attr: "Control", dept: "Engineering", difficulty: 3, extendedId: "ut" });
+    ok(!ufl.extended.time, "an untimed task has no time");
+    await A.remoteRunners.rollAction("c1", { rollId: ufl.rollId, action: "finish" });
+    ok(M.lib.Extended.list[1].log.length === 0, "an untimed failure records nothing");
     M.lib.Extended = { list: [] };
     M.lib.Opposed = { value: 3, fromName: "Kor", fromId: "npc1" };
     M.lib.Assists = { pc1: [{ id: "as1", fromId: "pc2", fromName: "Dr. Yilil", tn: 10, critMax: 1, dice: [1], at: 1 }] };
@@ -1458,6 +1549,28 @@ const VERSION = JSON.parse(fs.readFileSync(path.join(ROOT, "src/STA2e/library.js
       await p3.click(".seg button:has-text('+1d20')");
       okp(/Pay 1 Momentum/.test(await text()), "1 free die + 1 bought with the house rule on: the page says 1 Momentum, as charged");
       await gm(() => { MockBackend.lib.Settings = {}; App.X.lastSnapAt = 0; });
+      // 0.9.3: a challenge under a time limit, from the phone
+      await gm(async () => { const M = MockBackend; M.lib.Momentum = 0; M.lib.Threat = 6;
+        M.lib.Extended = { list: [{ id: "pch", kind: "challenge", name: "Hold the line", track: 2, progress: 0, difficulty: 1, resistance: 0, breakthroughs: false, log: [],
+          keyTasks: [{ name: "Divert power", done: false }, { name: "Seal the doors", done: false }], timeLimit: 4, timeUsed: 0, interval: "round", perTask: 2 }] };
+        await App.loadAll(); App.X.lastSnapAt = 0; });
+      await p3.evaluate(() => { const r = window.STAPlayer.S.roll; r.bonusDice = 0; r.buy = 0; window.STAPlayer.render(); });
+      okp(await waitFor(() => p3.evaluate(() => [...document.querySelectorAll("option")].some(o => /^Hold the line \(2 key tasks left, Diff 1, 4 rounds left\)$/.test(o.textContent)))),
+        "the roll card lists the challenge with its key tasks and time left");
+      await p3.selectOption("label.field:has-text('Toward extended task') select", "pch");
+      // (The challenge's option says "2 key tasks left", so pick the Key task field by its own label.)
+      await p3.evaluate(() => { const l = [...document.querySelectorAll("label.field")].find(x => x.firstChild && x.firstChild.textContent === "Key task");
+        const s = l.querySelector("select"); s.value = "1"; s.dispatchEvent(new Event("change")); });
+      okp(/This task takes 2 rounds/.test(await text()), "...and says how long a task takes");
+      await gm(() => { window.MockDice = [1, 2]; });
+      await p3.click("button.btn.primary.big");
+      okp(await waitFor(async () => /Challenge: Hold the line/.test(await text()) && /Done: complete Seal the doors, record 2 rounds/.test(await text())),
+        "the result shows the challenge; Done says which key task it completes and the time");
+      await p3.click("button:has-text('Faster: \u22121 round')");
+      okp(await waitFor(async () => /record 1 round(?!s)/.test(await text())), "Faster from the phone: 1 round");
+      await p3.click("button.btn.go.big");
+      okp(await waitFor(() => gm(() => { const x = MockBackend.lib.Extended.list[0]; return x.keyTasks[1].done && x.timeUsed === 1; })), "Done completes Seal the doors and records 1 round");
+      await gm(() => { MockBackend.lib.Extended = { list: [] }; return App.loadAll(); });
       await p3.close();
       await gm(() => { const M = MockBackend; M.tokens.pc1.props.Awards = "[]"; M.tokens.pc1.props.AwardUses = "{}"; M.tokens.pc1.props.Injuries = "[]"; M.lib.Hits = {};
         const chk = document.querySelector("input[type=checkbox]"); if (chk && chk.checked) chk.click(); });

@@ -24,7 +24,7 @@ Built for MapTool 1.13 or newer. It's played in the author's sessions on current
 - **NPCs:** Personal Threat for Notable and Major NPCs, spent first on their own dice, complications and avoiding Injury and refilled each scene; allied NPCs who pay like player characters.
 - **Reputation and awards:** Reputation rolls at the end of a mission, with Acclaim and Reprimands to spend; Reputation in place of a department for social tasks; the Starfleet awards and the Exploration Guide's, each usable once per mission. The window offers them where they apply: Star Cross and the Surgeons' Decoration on the roll, the Legion of Honor and Daystrom Award on a success, the Karagite Order when hit.
 - **Starships:** shields with their shaken and breach thresholds, Resistance, weapons with damage worked out, breaches, critical damage and destruction, Shaken results, Reroute Power, Evasive Action and Attack Pattern, repairs, ramming.
-- **Extended tasks and consequences**, with breakthroughs and setbacks.
+- **Extended tasks, challenges and consequences**, with breakthroughs and setbacks, key tasks, and time limits.
 - **Importing** characters and starships from the [STA character builder](https://sta.bcholmes.org/): drop its MapTool token export on the map and the window sets it up. Foundry VTT JSON works too.
 - **GM tools:** Start Mission, End Scene (with Dying and Stun Injuries checked first), a turn tracker that ends "until your next turn" effects, Reputation rolls, Difficulty modifiers, settings for house rules, and a hover stat sheet on every STA2e token.
 
@@ -48,8 +48,8 @@ The remote add-on's default server address is `https://wizardsgate.net/sta-remot
 
 | Location | Purpose |
 | --- | --- |
-| `src/STA2e/` | Core add-on source (1.11.0) |
-| `src/STA2e-Remote/` | Remote add-on source (0.9.2) |
+| `src/STA2e/` | Core add-on source (1.12.0) |
+| `src/STA2e-Remote/` | Remote add-on source (0.9.3) |
 | `src/STA2e-Relay/` | Relay server (`api.php`) and player page for the remote add-on (relay version 4) |
 | `src/STA2e-TokenTypes/` | Campaign property package source |
 | `dist/` | Installable MapTool packages, built from `src/` |

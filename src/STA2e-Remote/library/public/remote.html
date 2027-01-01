@@ -1253,6 +1253,22 @@ input.join { font-family: monospace; font-size: 11px; color: var(--cyan); }
     return rows;
   }
 
+  /* ---------------- time pressure and challenges (pp.268-270) ---------------- */
+
+  // Intervals one task takes against a time limit: the task's duration (normally 2), less 1 per 2 Momentum spent on
+  // a success or per 2 Threat added on a failure, to a minimum of 1; then +1 per complication the GM counts.
+  function timeTaken(o) {
+    var base = Math.max(1, R.int(o.perTask, 2));
+    return Math.max(1, base - Math.max(0, R.int(o.faster)) - Math.max(0, R.int(o.cut))) + Math.max(0, R.int(o.comps));
+  }
+  // Is this extended task or challenge timed? And what's left: { limit, used, left, out }.
+  function timeState(x) {
+    var limit = Math.max(0, R.int(x && x.timeLimit)), used = Math.max(0, R.int(x && x.timeUsed));
+    return { limit: limit, used: used, left: Math.max(0, limit - used), out: limit > 0 && used >= limit, interval: (x && x.interval) || "interval", perTask: Math.max(1, R.int(x && x.perTask, 2)) };
+  }
+  // A challenge is done when every key task is (p.268).
+  function keyTasksLeft(x) { return ((x && x.keyTasks) || []).filter(function (k) { return k && !k.done; }).length; }
+
   /* ---------------- hits (p.292) ---------------- */
 
   // Answer a waiting hit. how: "accept"; "stress" (avoid it by taking Stress); "karagite" (avoid it for free, p.173);
@@ -1302,7 +1318,7 @@ input.join { font-family: monospace; font-size: 11px; color: var(--cyan); }
     STRESS_CAP: STRESS_CAP, freeSlots: freeSlots, buyCost: buyCost, taskDifficulty: taskDifficulty,
     awardName: awardName, awardLeft: awardLeft, awardUseChange: awardUseChange, preRollAwards: preRollAwards,
     focusAward: focusAward, resultAwards: resultAwards, applyResultAward: applyResultAward, canReroll: canReroll, stressRoom: stressRoom,
-    outcomeRows: outcomeRows, answerHit: answerHit
+    outcomeRows: outcomeRows, answerHit: answerHit, timeTaken: timeTaken, timeState: timeState, keyTasksLeft: keyTasksLeft
   };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.Ops = api;
@@ -1322,7 +1338,7 @@ input.join { font-family: monospace; font-size: 11px; color: var(--cyan); }
   A.NS = "net.wizardsgate.sta2e";
   A.CHAR_TYPE = "STA2e Character";
   A.SHIP_TYPE = "STA2e Ship";
-  A.VERSION = "1.11.0";
+  A.VERSION = "1.12.0";
 
   A.CHAR_PROPS = R.ATTRIBUTES.concat(R.DEPARTMENTS, ["Kind", "Species", "Rank", "Role", "Focuses", "Values", "Talents",
     "Stress", "StressBonus", "Determination", "Injuries", "Defeated", "FatiguedAttribute", "Protection", "Weapons", "Traits", "Notes",
@@ -2094,7 +2110,7 @@ input.join { font-family: monospace; font-size: 11px; color: var(--cyan); }
       case "extendedPatch": {
         // Mirrors api/extendedPatch.mts: players change progress, done, bonusNext and log on items they can see;
         // the GM can also create and remove items.
-        var gmX = ctxOverride.isGM, pf = ["progress", "done", "bonusNext", "log"], patch = args.patch || {};
+        var gmX = ctxOverride.isGM, pf = ["progress", "done", "bonusNext", "log", "timeUsed", "keyTasks"], patch = args.patch || {};
         var creating = !!(args.create && typeof args.create === "object"), removing = Number(args.remove) === 1;
         var refusedF = gmX ? [] : Object.keys(patch).filter(function (f) { return pf.indexOf(f) < 0; });
         if (creating && !gmX) refusedF.push("create");
@@ -2340,11 +2356,15 @@ input.join { font-family: monospace; font-size: 11px; color: var(--cyan); }
       regainAttempts: num(p.RegainAttempts, 0), shields: num(p.Shields, 0), shieldsMax: R.shieldsMax(p),
       critical: R.criticalDamage(p) ? 1 : 0 };
   }
-  // Extended tasks players can roll toward: not hidden, not finished, not consequences (p.271).
+  // Extended tasks and challenges players can roll toward: not hidden, not finished, not consequences (pp.268-271).
   function extendedSnapshot() {
     return (S.lib.Extended || []).filter(function (x) { return x && !x.hidden && !x.done && x.kind !== "consequence"; }).map(function (x) {
-      return { id: x.id, name: x.name, track: num(x.track, 1), progress: num(x.progress, 0), difficulty: num(x.difficulty, 2), resistance: num(x.resistance, 0),
+      var v = { id: x.id, name: x.name, kind: x.kind === "challenge" ? "challenge" : "task", track: num(x.track, 1), progress: num(x.progress, 0), difficulty: num(x.difficulty, 2), resistance: num(x.resistance, 0),
         breakthroughs: x.breakthroughs ? R.breakthroughPoints(num(x.track, 1)) : [], shipSystem: x.shipSystem || "" };
+      if (x.kind === "challenge") v.keyTasks = (x.keyTasks || []).map(function (k) { return { name: String(k.name || ""), done: !!k.done }; });
+      var ts = Ops.timeState(x);
+      if (ts.limit) v.time = { limit: ts.limit, used: ts.used, left: ts.left, interval: ts.interval, perTask: ts.perTask };
+      return v;
     });
   }
   // Characters players can see (api/ctx's pv flag), for personal attacks. Nothing from an older STA 2E add-on.
@@ -2414,6 +2434,7 @@ input.join { font-family: monospace; font-size: 11px; color: var(--cyan); }
     { key: "minor", label: "Extra Minor Action", cost: 1 },
     { key: "stress", label: "Recover 1 Stress", cost: 2, max: 3 },
     { key: "progress", label: "Additional Progress (+1 Impact)", cost: 2, extended: true },   // p.270, extended tasks only
+    { key: "faster", label: "Faster", cost: 2, timed: true },                                    // p.270: -1 interval, to a minimum of 1
     { key: "severity", label: "+1 Severity", cost: 2, attack: true, max: 2 }                      // p.292: at most +2; Intense makes it 1
   ];
   function spendCost(res, sp) { return sp.key === "severity" && res.attack && R.hasQuality(res.attack.weapon.qualities || [], "Intense") ? 1 : sp.cost; }
@@ -2474,8 +2495,9 @@ input.join { font-family: monospace; font-size: 11px; color: var(--cyan); }
       ship: ev.ship ? { name: ev.ship.name, dice: ev.ship.dice.map(dv), successes: ev.ship.successes, rerouted: ev.ship.rerouted, counted: ev.helpersCount } : null,
       awards: finished ? [] : resultAwardOptions(res, t), awardsUsed: (res.awardsUsed || []).map(function (k) { return awardNamed(t, k); }),
       spends: res.success && !res.sac ? SPENDS.filter(function (x) {
-        return (!x.extended || (res.extendedId && !res.xResult)) && (!x.attack || (res.attack && !res.attack.applied && num(res.attack.extraSeverity, 0) < x.max));
-      }).map(function (x) { return { key: x.key, label: x.label, cost: spendCost(res, x), max: x.max || 0 }; }) : [],
+        return (!x.extended || (res.extendedId && !res.xResult && res.xKind !== "challenge")) && (!x.timed || canGoFaster(res)) &&
+          (!x.attack || (res.attack && !res.attack.applied && num(res.attack.extraSeverity, 0) < x.max));
+      }).map(function (x) { return { key: x.key, label: x.key === "faster" ? "Faster: \u22121 " + timedState(res).interval : x.label, cost: spendCost(res, x), max: x.max || 0 }; }) : [],
       attack: res.attack ? attackView(res) : null,
       extended: res.extendedId ? extendedView(res) : null, assistsUsed: (res.assistSpecs || []).map(function (a) { return a.name; }),
       allies: res.success && !res.sac ? allies(res) : []
@@ -2512,34 +2534,89 @@ input.join { font-family: monospace; font-size: 11px; color: var(--cyan); }
     return { impact: R.extendedImpact(dept, x.resistance, num(res.extraProgress, 0), comps, bonus + carr), parts: parts,
       charDept: charDept, shipDept: shipDept, shipName: shipName, useShip: !!(res.xUseShip && shipName) };
   }
+  // Time under a limit (pp.269-270): each task takes perTask intervals; 2 Momentum on a success or 2 Threat on a failure
+  // takes 1 off (to a minimum of 1), and complications the GM doesn't use another way add 1 each. Here a complication on a
+  // successful extended task lowers its Impact (as above), so only those on a failure or a challenge add time.
+  function timedState(res) { var x = findExtended(res.extendedId); return x ? Ops.timeState(x) : { limit: 0, interval: "interval", perTask: 2 }; }
+  function timeCompsFor(res) {
+    return res.xKind === "challenge" || !res.success ? res.comps.filter(function (c) { return c === "open"; }).length : 0;
+  }
+  function timeTakenFor(res) {
+    var ts = timedState(res);
+    return ts.limit ? Ops.timeTaken({ perTask: ts.perTask, faster: res.success ? res.faster : 0, cut: res.success ? 0 : res.cut, comps: timeCompsFor(res) }) : 0;
+  }
+  function canGoFaster(res) {
+    var ts = timedState(res);
+    return !!ts.limit && !!res.extendedId && !res.xResult && ts.perTask - num(res.faster, 0) > 1;
+  }
+  function canCutLosses(res) {
+    var ts = timedState(res);
+    return !!ts.limit && !!res.extendedId && !res.xResult && !res.success && ts.perTask - num(res.cut, 0) > 1;
+  }
+  function intervals(ts, n) { return n + " " + ts.interval + (n === 1 ? "" : "s"); }
+  function openKeyTasks(x) { return (x.keyTasks || []).map(function (k, i) { return { name: String(k.name || ""), i: i, done: !!k.done }; }).filter(function (o) { return !o.done; }); }
   function extendedView(res) {
     var x = findExtended(res.extendedId);
-    if (!x && !res.xResult) return { id: res.extendedId, name: res.xName || "Extended task", gone: true };
+    if (!x && !res.xResult) return { id: res.extendedId, name: res.xName || "Extended task", kind: res.xKind || "task", gone: true };
     var base = x || { name: res.xName, track: res.xTrack, progress: res.xResult ? res.xResult.progress : 0 };
-    var v = { id: res.extendedId, name: base.name, track: num(base.track, 1), progress: num(base.progress, 0),
+    var v = { id: res.extendedId, name: base.name, kind: res.xKind || "task", track: num(base.track, 1), progress: num(base.progress, 0),
       breakthroughs: base.breakthroughs ? R.breakthroughPoints(num(base.track, 1)) : [], result: res.xResult || null };
+    if (x && v.kind === "challenge") {
+      v.keyTasks = (x.keyTasks || []).map(function (k) { return { name: String(k.name || ""), done: !!k.done }; });
+      v.keyTask = num(res.keyTask, -1);
+    }
     if (x && !res.xResult) {
-      var im = extendedImpactFor(res, x);
-      v.impact = im.impact; v.parts = im.parts; v.charDept = im.charDept; v.shipDept = im.shipDept; v.shipName = im.shipName; v.useShip = im.useShip;
+      if (v.kind !== "challenge") {
+        var im = extendedImpactFor(res, x);
+        v.impact = im.impact; v.parts = im.parts; v.charDept = im.charDept; v.shipDept = im.shipDept; v.shipName = im.shipName; v.useShip = im.useShip;
+      }
+      var ts = Ops.timeState(x);
+      if (ts.limit) v.time = { limit: ts.limit, used: ts.used, left: ts.left, interval: ts.interval, perTask: ts.perTask, took: timeTakenFor(res),
+        comps: timeCompsFor(res), canCut: canCutLosses(res) };
     }
     return v;
   }
-  // Done on a success (or Succeed at Cost, p.259) marks the track, re-read first so others' progress counts.
+  // Done records the roll, re-reading the item first so what others marked meanwhile counts: on a success (or Succeed
+  // at Cost, p.259) the progress, or for a challenge the key task it completed; under a time limit the time it took,
+  // on a failure too (pp.268-271).
   function markExtended(res) {
-    if (!res.extendedId || !res.success || res.xResult) return Promise.resolve([]);
+    if (!res.extendedId || res.xResult) return Promise.resolve([]);
     return A.refreshPools().then(function () {
       var x = findExtended(res.extendedId);
       if (!x || x.done) { res.xResult = { skipped: true }; return []; }
-      var im = extendedImpactFor(res, x), adv = R.advanceTrack(x.track, x.progress, im.impact);
-      var rows = [esc(res.name) + " marks <b>" + adv.marked + "</b> space" + (adv.marked === 1 ? "" : "s") + ": " + adv.progress + " / " + x.track];
-      var bts = [];
-      if (x.breakthroughs) adv.crossed.forEach(function (n) { var b = "Breakthrough " + n + ": " + ((x.notes || [])[n - 1] || "the situation changes (GM describes)."); bts.push(b); rows.push("<b>" + esc(b) + "</b>"); });
-      if (adv.complete) rows.push('<font color="#1e7b34"><b>Extended task complete.</b></font>');
-      return A.patchExtended(x.id, { progress: adv.progress, done: adv.complete, bonusNext: 0,
-        log: (x.log || []).concat([res.name + ": +" + adv.marked + " (" + adv.progress + "/" + x.track + ")"]).slice(-12) }).then(function () {
-        res.xResult = { marked: adv.marked, progress: adv.progress, breakthroughs: bts, complete: !!adv.complete };
+      var ts = Ops.timeState(x);
+      if (!res.success && !ts.limit) return [];
+      var patch = {}, rows = [], said = [], out = {};
+      if (res.success && x.kind === "challenge") {
+        var kts = (x.keyTasks || []).map(function (k) { return { name: String(k.name || ""), done: !!k.done }; });
+        var open = openKeyTasks(x), pick = open.filter(function (o) { return o.i === num(res.keyTask, -1); })[0] || open[0];
+        if (pick) { kts[pick.i].done = true; rows.push(esc(res.name) + " completes the key task <b>" + esc(pick.name) + "</b>."); said.push(pick.name + " done"); out.keyTask = pick.name; }
+        patch.keyTasks = kts;
+        if (!Ops.keyTasksLeft({ keyTasks: kts })) { patch.done = true; out.complete = true; rows.push('<font color="#1e7b34"><b>Challenge complete.</b></font>'); }
+        out.keyTasksLeft = Ops.keyTasksLeft({ keyTasks: kts });
+      } else if (res.success) {
+        var im = extendedImpactFor(res, x), adv = R.advanceTrack(x.track, x.progress, im.impact), bts = [];
+        rows.push(esc(res.name) + " marks <b>" + adv.marked + "</b> space" + (adv.marked === 1 ? "" : "s") + ": " + adv.progress + " / " + x.track);
+        if (x.breakthroughs) adv.crossed.forEach(function (n) { var b = "Breakthrough " + n + ": " + ((x.notes || [])[n - 1] || "the situation changes (GM describes)."); bts.push(b); rows.push("<b>" + esc(b) + "</b>"); });
+        if (adv.complete) rows.push('<font color="#1e7b34"><b>Extended task complete.</b></font>');
+        patch.progress = adv.progress; patch.done = adv.complete; patch.bonusNext = 0;
+        said.push("+" + adv.marked + " (" + adv.progress + "/" + x.track + ")");
+        out.marked = adv.marked; out.progress = adv.progress; out.breakthroughs = bts; out.complete = !!adv.complete;
+      }
+      if (ts.limit) {
+        var took = timeTakenFor(res), used = ts.used + took;
+        patch.timeUsed = used;
+        rows.push((res.success ? "" : esc(res.name) + " fails. ") + "It took " + intervals(ts, took) + ": " + intervals(ts, Math.max(0, ts.limit - used)) + " of " + ts.limit + " left.");
+        if (used > ts.limit && patch.done) rows.push('<font color="#b3261e"><b>Complete, but past the time limit.</b></font>');
+        else if (used >= ts.limit && !patch.done) rows.push('<font color="#b3261e"><b>Out of time.</b></font>');
+        said.push(intervals(ts, took));
+        out.took = took; out.timeLeft = Math.max(0, ts.limit - used); out.interval = ts.interval; out.outOfTime = used > ts.limit || (used >= ts.limit && !patch.done);
+      }
+      patch.log = (x.log || []).concat([res.name + ": " + said.join(", ")]).slice(-12);
+      return A.patchExtended(x.id, patch).then(function () {
+        res.xResult = out;
         res.xName = x.name; res.xTrack = x.track;
-        return [A.chat(A.card(x.name, "extended task", rows, "#6fa8ff"))];
+        return [A.chat(A.card(x.name, x.kind === "challenge" ? "challenge" : "extended task", rows, "#6fa8ff"))];
       });
     });
   }
@@ -2558,7 +2635,7 @@ input.join { font-family: monospace; font-size: 11px; color: var(--cyan); }
     if (res.awardsUsed && res.awardsUsed.length) rows.push("Award: " + esc(res.awardsUsed.map(function (k) { return awardNamed(A.tok(res.tokenId), k); }).join(", ")));
     (ev.assists || []).forEach(function (g) { rows.push(A.diceHtml(g.dice, g.name + " (assist)")); });
     if (ev.ship) rows.push(A.diceHtml(ev.ship.dice, ev.ship.name) + (ev.ship.rerouted ? ' <font size="-1">(Reserve Power: counts as a 1, complications doubled)</font>' : ""));
-    if (res.extendedId) rows.push('<font size="-1">Toward extended task: ' + esc(res.xName) + "</font>");
+    if (res.extendedId) rows.push('<font size="-1">' + (res.xKind === "challenge" ? "Toward challenge" : "Toward extended task") + ": " + esc(res.xName) + "</font>");
     if (res.attack) rows.push('<font size="-1">Attack on ' + esc(res.attack.targetName) + " with " + esc(res.attack.weapon.name) + "</font>");
     if (ev.ship && !ev.helpersCount) rows.push("<i>Leader scored no successes, so the ship's assist doesn't count.</i>");
     var extras = [];
@@ -2619,6 +2696,12 @@ input.join { font-family: monospace; font-size: 11px; color: var(--cyan); }
     // Toward an extended task (Remote 0.9.0): the player page picks one from the snapshot.
     var xid = String(cmd.extendedId || ""), xt = xid ? findExtended(xid) : null;
     if (xid && (!xt || xt.done || xt.kind === "consequence")) throw new Error("That extended task is finished or gone. Pick another, or none.");
+    // A challenge's key task (Remote 0.9.3): the one picked, or the first still open.
+    var keyTask = -1;
+    if (xt && xt.kind === "challenge") {
+      var openKt = openKeyTasks(xt), askKt = num(cmd.keyTask, -1);
+      keyTask = openKt.some(function (o) { return o.i === askKt; }) ? askKt : (openKt[0] ? openKt[0].i : -1);
+    }
     // A new roll closes any roll this connection left open (its Momentum is saved).
     var before = X.open[cid] ? finishOpen(cid, "started another roll") : Promise.resolve();
     return before.then(function () { return A.refreshPools(); }).then(function () {
@@ -2657,6 +2740,7 @@ input.join { font-family: monospace; font-size: 11px; color: var(--cyan); }
           shipId: sh ? sh.ship.id : "", shipDept: sh ? sh.dept : "",
           assistSpecs: assists, opposed: opp ? { value: num(opp.value, 0), fromName: opp.fromName || "", fromId: opp.fromId || "" } : null,
           extendedId: xt ? xt.id : "", xName: xt ? xt.name : "", xTrack: xt ? num(xt.track, 1) : 0, extraProgress: 0, attack: attack,
+          xKind: xt && xt.kind === "challenge" ? "challenge" : "task", keyTask: keyTask, faster: 0, cut: 0,
           comps: [], sac: false, spentLog: [], rollLeft: 0, bonusLeft: 0, stressBy: {}
         };
         evalOpen(res);
@@ -2731,6 +2815,26 @@ input.join { font-family: monospace; font-size: 11px; color: var(--cyan); }
       }, function (e) { at.applied = false; throw e; });
     }
 
+    // Which of a challenge's key tasks a success completes (p.268).
+    if (act === "keyTask") {
+      var kx = findExtended(res.extendedId);
+      if (!kx || res.xKind !== "challenge") throw new Error("This roll isn't toward a challenge.");
+      if (res.xResult) throw new Error("This roll has already been recorded.");
+      var ki = num(cmd.value, -1);
+      if (!openKeyTasks(kx).some(function (o) { return o.i === ki; })) throw new Error("That key task is already done.");
+      res.keyTask = ki;
+      return done(null);
+    }
+    // A failure under a time limit: add 2 Threat to take 1 interval off the time it took, to a minimum of 1 (p.270).
+    if (act === "cutLosses") {
+      if (!canCutLosses(res)) throw new Error(res.success ? "Cutting your losses is for a failed task." : "This failure can't take less time.");
+      res.cut = num(res.cut, 0) + 1;   // before the save: a second press while it runs is refused
+      return A.addPools(0, 2).then(function () {
+        logLine(connName(cid) + ": " + res.name + " cut their losses (+2 Threat)");
+        return done(["cuts their losses", "Adds 2 Threat: the failed task takes 1 " + esc(timedState(res).interval) + " less."], "#ff9b9b");
+      }, function (e) { res.cut -= 1; throw e; });
+    }
+
     // Use the ship's department for an extended task's Impact instead of the character's (p.271).
     if (act === "xship") {
       if (!res.extendedId) throw new Error("This roll isn't toward an extended task.");
@@ -2793,10 +2897,12 @@ input.join { font-family: monospace; font-size: 11px; color: var(--cyan); }
       if (!res.success || res.sac) throw new Error("Momentum can only be spent on a success.");
       var sp = SPENDS.filter(function (x) { return x.key === cmd.key; })[0];
       if (!sp) throw new Error("Unknown Momentum spend.");
-      if (sp.extended && (!res.extendedId || res.xResult)) throw new Error("Additional Progress is for a roll toward an extended task.");
+      if (sp.extended && (!res.extendedId || res.xResult || res.xKind === "challenge")) throw new Error("Additional Progress is for a roll toward an extended task.");
+      if (sp.timed && !canGoFaster(res)) throw new Error("This task can't take less time.");
       if (sp.attack && (!res.attack || res.attack.applied)) throw new Error("+1 Severity is for an attack whose Injury hasn't been applied.");
       if (sp.attack && num(res.attack.extraSeverity, 0) >= sp.max) throw new Error("Severity can go up by at most 2.");
       sp = Object.assign({}, sp, { cost: spendCost(res, sp) });
+      if (sp.key === "faster") sp.label = "Faster: \u22121 " + timedState(res).interval;
       var target = null;
       if (sp.key === "stress") {
         target = A.tok(String(cmd.target || ""));
@@ -2816,6 +2922,7 @@ input.join { font-family: monospace; font-size: 11px; color: var(--cyan); }
         res.spentLog.push(what + " (" + sp.cost + ")");
         var jobs = [];
         if (sp.key === "progress") res.extraProgress = num(res.extraProgress, 0) + 1;
+        if (sp.key === "faster") res.faster = num(res.faster, 0) + 1;
         if (sp.key === "severity") res.attack.extraSeverity = num(res.attack.extraSeverity, 0) + 1;
         if (target) {
           if (!res.stressBy) res.stressBy = {};

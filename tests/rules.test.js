@@ -386,6 +386,29 @@ opsTest("avoiding an Injury already accepted puts Defeated back as it was (p.292
   assert.strictEqual(O.answerHit("Kira", hurt({ Defeated: 1, Injuries: one }), "i1", "karagite", 1).ch.Defeated, 0);
 });
 
+// ---- Time pressure and challenges (pp.268-270) ----
+opsTest("time: 2 intervals a task by default; Momentum or Threat takes 1 off, to a minimum of 1; complications add 1 each", (O) => {
+  assert.strictEqual(O.timeTaken({}), 2);
+  assert.strictEqual(O.timeTaken({ perTask: 2, faster: 1 }), 1);
+  assert.strictEqual(O.timeTaken({ perTask: 2, faster: 3 }), 1, "never below 1");
+  assert.strictEqual(O.timeTaken({ perTask: 4, cut: 2 }), 2);
+  assert.strictEqual(O.timeTaken({ perTask: 2, faster: 1, comps: 2 }), 3, "complications add after the minimum");
+  assert.strictEqual(O.timeTaken({ perTask: 0 }), 1, "a task takes at least 1 interval");
+});
+opsTest("time state: limit, used, left and out of time", (O) => {
+  assert.deepStrictEqual(O.timeState({ timeLimit: 6, timeUsed: 4, interval: "minute", perTask: 2 }),
+    { limit: 6, used: 4, left: 2, out: false, interval: "minute", perTask: 2 });
+  const out = O.timeState({ timeLimit: 6, timeUsed: 7 });
+  assert.ok(out.out && out.left === 0 && out.interval === "interval" && out.perTask === 2);
+  assert.strictEqual(O.timeState({}).limit, 0, "no limit: untimed");
+  assert.strictEqual(O.timeState({}).out, false);
+});
+opsTest("a challenge is done when every key task is (p.268)", (O) => {
+  assert.strictEqual(O.keyTasksLeft({ keyTasks: [{ name: "a", done: true }, { name: "b" }, { name: "c", done: false }] }), 2);
+  assert.strictEqual(O.keyTasksLeft({ keyTasks: [{ name: "a", done: true }] }), 0);
+  assert.strictEqual(O.keyTasksLeft({}), 0);
+});
+
 let failed = 0, passed = 0;
 for (const page of PAGES) {
   let R, O;
